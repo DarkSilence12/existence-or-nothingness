@@ -1,0 +1,218 @@
+package he.ritual;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import he.ExistenceOrNothingness;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.minecraft.class_5218;
+import net.minecraft.server.MinecraftServer;
+import java.io.Reader;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * 异类仪式的存档级状态。
+ *
+ * <p>只存三样跨存档有意义的东西：
+ * <ul>
+ *   <li>{@code anomalies}：走四无仪式成为异类的玩家（和本体
+ *       {@code smfs:become_aberration} 区分开，用来挂「四无」专属被动）；</li>
+ *   <li>{@code unstable}：存在不稳的到期时间（毫秒），期间不能重开仪式；</li>
+ *   <li>{@code bellLocked}：归零以后被锁住的铃主人，唯一性回收要跳过它。</li>
+ * </ul>
+ *
+ * <p>和 {@link he.player.PlayerFlags} 同一套写法：世界存档根目录下一个 json。
+ *
+ * @author 长河
+ * @license MIT
+ */
+public final class RitualStore {
+
+	private static final String FILE_NAME = "eon_ritual.json";
+	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+
+	/** 走四无仪式成为异类的玩家。 */
+	private static final Set<UUID> ANOMALIES = new HashSet<>();
+	/** 存在不稳到期时间（毫秒）。 */
+	private static final Map<UUID, Long> UNSTABLE = new HashMap<>();
+	/** 铃被锁住的玩家，唯一性回收跳过。 */
+	private static final Set<UUID> BELL_LOCKED = new HashSet<>();
+
+	private static Path file;
+
+	private RitualStore() {
+	}
+
+	public static void init() {
+		ServerLifecycleEvents.SERVER_STARTED.register(RitualStore::load);
+		ServerLifecycleEvents.SERVER_STOPPING.register(server -> save());
+	}
+
+	// ------------------------------------------------------------------
+	// 异类
+	// ------------------------------------------------------------------
+
+	public static boolean isAnomaly(UUID player) {
+		return player != null && ANOMALIES.contains(player);
+	}
+
+	public static void markAnomaly(UUID player) {
+		if (player != null && ANOMALIES.add(player)) {
+			save();
+		}
+	}
+
+	public static void clearAnomaly(UUID player) {
+		if (player != null && ANOMALIES.remove(player)) {
+			save();
+		}
+	}
+
+	// ------------------------------------------------------------------
+	// 存在不稳
+	// ------------------------------------------------------------------
+
+	/** 还在存在不稳期间吗。 */
+	public static boolean isUnstable(UUID player, long now) {
+		Long until = player == null ? null : UNSTABLE.get(player);
+		return until != null && until > now;
+	}
+
+	public static long unstableUntil(UUID player) {
+		Long until = player == null ? null : UNSTABLE.get(player);
+		return until == null ? 0L : until;
+	}
+
+	public static void setUnstable(UUID player, long until) {
+		if (player == null) {
+			return;
+		}
+		if (until <= System.currentTimeMillis()) {
+			if (UNSTABLE.remove(player) != null) {
+				save();
+			}
+			return;
+		}
+		UNSTABLE.put(player, until);
+		save();
+	}
+
+	public static void clearUnstable(UUID player) {
+		if (player != null && UNSTABLE.remove(player) != null) {
+			save();
+		}
+	}
+
+	// ------------------------------------------------------------------
+	// 铃锁定
+	// ------------------------------------------------------------------
+
+	public static boolean bellLocked(UUID owner) {
+		return owner != null && BELL_LOCKED.contains(owner);
+	}
+
+	public static void lockBell(UUID owner) {
+		if (owner != null && BELL_LOCKED.add(owner)) {
+			save();
+		}
+	}
+
+	public static void unlockBell(UUID owner) {
+		if (owner != null && BELL_LOCKED.remove(owner)) {
+			save();
+		}
+	}
+
+	// ------------------------------------------------------------------
+	// 存档
+	// ------------------------------------------------------------------
+
+	private static void load(MinecraftServer server) {
+		ANOMALIES.clear();
+		UNSTABLE.clear();
+		BELL_LOCKED.clear();
+		try {
+			file = server.method_27050(class_5218.field_24188).resolve(FILE_NAME);
+			if (!Files.exists(file)) {
+				return;
+			}
+			try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+				JsonElement root = JsonParser.parseReader(reader);
+				if (!root.isJsonObject()) {
+					return;
+				}
+				JsonObject obj = root.getAsJsonObject();
+				ANOMALIES.addAll(readIds(obj, "anomalies"));
+				BELL_LOCKED.addAll(readIds(obj, "bellLocked"));
+				if (obj.has("unstable") && obj.get("unstable").isJsonObject()) {
+					for (Map.Entry<String, JsonElement> entry
+							: obj.getAsJsonObject("unstable").entrySet()) {
+						try {
+							UNSTABLE.put(UUID.fromString(entry.getKey()),
+									entry.getValue().getAsLong());
+						} catch (RuntimeException ignored) {
+							// 单条坏数据跳过
+						}
+					}
+				}
+			}
+		} catch (Throwable t) {
+			ExistenceOrNothingness.LOGGER.warn("[{}] 仪式标记载入失败",
+					ExistenceOrNothingness.MOD_ID, t);
+		}
+	}
+
+	private static Set<UUID> readIds(JsonObject obj, String key) {
+		Set<UUID> result = new HashSet<>();
+		if (!obj.has(key) || !obj.get(key).isJsonArray()) {
+			return result;
+		}
+		JsonArray array = obj.getAsJsonArray(key);
+		for (JsonElement element : array) {
+			try {
+				if (element.isJsonPrimitive()) {
+					result.add(UUID.fromString(element.getAsString()));
+				}
+			} catch (RuntimeException ignored) {
+				// 单条坏数据跳过
+			}
+		}
+		return result;
+	}
+
+	public static void save() {
+		if (file == null) {
+			return;
+		}
+		try {
+			JsonObject obj = new JsonObject();
+			JsonArray anomalies = new JsonArray();
+			ANOMALIES.forEach(id -> anomalies.add(id.toString()));
+			obj.add("anomalies", anomalies);
+			JsonArray locked = new JsonArray();
+			BELL_LOCKED.forEach(id -> locked.add(id.toString()));
+			obj.add("bellLocked", locked);
+			JsonObject unstable = new JsonObject();
+			UNSTABLE.forEach((id, until) -> unstable.addProperty(id.toString(), until));
+			obj.add("unstable", unstable);
+			Files.createDirectories(file.getParent());
+			try (Writer writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
+				GSON.toJson(obj, writer);
+			}
+		} catch (Throwable t) {
+			ExistenceOrNothingness.LOGGER.warn("[{}] 仪式标记保存失败",
+					ExistenceOrNothingness.MOD_ID, t);
+		}
+	}
+}

@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:jigsaw",
+  "start_pool": "existence_or_nothingness:ritual_hall_pool",
+  "size": 1,
+  "max_distance_from_center": 80,
+  "biomes": "#existence_or_nothingness:has_structure/ritual_hall",
+  "step": "surface_structures",
+  "start_height": {
+    "absolute": 0
+  },
+  "project_start_to_heightmap": "WORLD_SURFACE_WG",
+  "terrain_adaptation": "beard_box",
+  "use_expansion_hack": false,
+  "spawn_overrides": {}
+}

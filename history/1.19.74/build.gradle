@@ -1,0 +1,189 @@
+plugins {
+	id 'fabric-loom' version "${loom_version}"
+	id 'maven-publish'
+}
+
+version = mod_version
+group = maven_group
+
+base {
+	archivesName = archives_base_name
+}
+
+repositories {
+	mavenCentral()
+	// China mirrors (faster / more reliable than upstream)
+	maven { url = 'https://maven.aliyun.com/repository/public' }
+	maven { url = 'https://maven.aliyun.com/repository/central' }
+	maven { url = 'https://repo.huaweicloud.com/repository/maven/' }
+	maven { url = 'https://mirrors.tencent.com/nexus/repository/maven-public/' }
+	// GeckoLib, a hard dependency of the SMFS base mod
+	maven { url = 'https://dl.cloudsmith.io/public/geckolib3/geckolib/maven/' }
+}
+
+dependencies {
+	// Minecraft / Fabric
+	minecraft "com.mojang:minecraft:${minecraft_version}"
+	mappings "net.fabricmc:yarn:${yarn_mappings}:v2"
+	modImplementation "net.fabricmc:fabric-loader:${loader_version}"
+	modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
+
+	// GeckoLib (required by the SMFS base mod; needed at compile time)
+	modImplementation "software.bernie.geckolib:geckolib-fabric-${minecraft_version}:${geckolib_version}"
+
+	// ------------------------------------------------------------------
+	// SMFS base mod.
+	// Drop the built SMFS jar into libs/smfs-<smfs_version>.jar; this block
+	// picks it up automatically. If the file is missing, compilation WILL
+	// fail with "package com.xie.smfs does not exist" - see the warning.
+	// ------------------------------------------------------------------
+	// ------------------------------------------------------------------
+	// 神秘复苏补丁（smfsbuding）：可选依赖，只为了继承 API。
+	// 只做 compileOnly / runtimeOnly —— 产物里绝不能带上它，
+	// 否则会和玩家自己装的补丁重复。缺失时源码里靠 isModLoaded 门住。
+	// ------------------------------------------------------------------
+	def smfsbudingJar = file("libs/smfsbuding-${smfsbuding_version}.jar")
+	if (smfsbudingJar.exists()) {
+		modCompileOnly files(smfsbudingJar)
+		modRuntimeOnly files(smfsbudingJar)
+	} else {
+		logger.warn("smfsbuding jar not found: ${smfsbudingJar}（继承 API 的源码将无法编译）")
+	}
+
+	// ------------------------------------------------------------------
+	// 鬼域附属（guiyu）：可选依赖。
+	// 它的 jar 由 Loom 1.15.5 构建，当前工程 Loom 1.10.5 不能直接 remap；
+	// 因此不用 modCompileOnly，而是在 src/guiyuStubs 里镜像公开 API 签名，
+	// 单独编译成 compile-only classpath。真实实现由玩家安装的 guiyu 提供。
+	// ------------------------------------------------------------------
+
+	// 鬼伞附属（smfs-gs）：只用来编译鬼伞技能槽的兼容 mixin。
+	// 产物里不带它；运行时靠独立 required:false 的 mixin 配置，没装就整份跳过。
+	compileOnly files("libs/smfs-gs-compat.jar")
+
+	// ------------------------------------------------------------------
+	// 鬼域补丁（guiyubuding）：可选依赖，只用来编译兼容 mixin。
+	// 产物里不带它；运行时靠独立 required:false 的 mixin 配置，没装就整份跳过。
+	// ------------------------------------------------------------------
+	def guiyubudingJar = file("libs/guiyubuding-0.4.14.jar")
+	if (guiyubudingJar.exists()) {
+		compileOnly files(guiyubudingJar)
+		// 仅用于本地 runClient 验证 Mixin 是否真的挂上；正常构建/产物不带它。
+		if (project.hasProperty('patchRuntime')) {
+			runtimeOnly files(guiyubudingJar)
+			runtimeOnly files("libs/guiyu-0.9.0.jar")
+		}
+	} else {
+		logger.warn("guiyubuding jar not found: ${guiyubudingJar}（补丁兼容 mixin 将无法通过编译期 target 校验）")
+	}
+
+	def smfsJar = file("libs/smfs-${smfs_version}.jar")
+	if (smfsJar.exists()) {
+		modImplementation files(smfsJar)
+	} else {
+		logger.warn("""
+===============================================================
+  SMFS base mod jar not found: ${smfsJar}
+  Put the built base mod jar into libs/ (e.g. libs/smfs-1.5.0.jar),
+  or change smfs_version in gradle.properties to match your file.
+===============================================================
+""")
+	}
+}
+
+// ------------------------------------------------------------------
+// guiyu 公开 API 的编译期 stub。独立 source set/任务，产物只进
+// compileJava 的 classpath，不会进模组 jar，也不会进运行时 classpath。
+// ------------------------------------------------------------------
+configurations {
+	guiyuStubCompile
+}
+configurations.guiyuStubCompile.extendsFrom(configurations.compileClasspath)
+
+def compileGuiyuStubs = tasks.register('compileGuiyuStubs', JavaCompile) {
+	source = fileTree('src/guiyuStubs/java')
+	classpath = configurations.guiyuStubCompile
+	destinationDirectory = layout.buildDirectory.dir('guiyu-stubs')
+	options.release = 17
+	options.encoding = 'UTF-8'
+}
+
+tasks.named('compileJava', JavaCompile) {
+	dependsOn compileGuiyuStubs
+	classpath += files(layout.buildDirectory.dir('guiyu-stubs'))
+}
+
+processResources {
+	inputs.property 'version', project.version
+	// 源码是 UTF-8；不显式指定的话 Gradle 会按平台默认编码（中文 Windows 是 GBK）读取，
+	// fabric.mod.json 里的中文作者 / 描述会变成乱码。
+	filteringCharset = 'UTF-8'
+
+	filesMatching('fabric.mod.json') {
+		expand 'version': inputs.properties.version
+	}
+}
+
+// 开发环境固定用户名：否则 Loom 每次 runClient 都随机生成 Player###，
+// 玩家 UUID 跟着变，驾驭的鬼 / 等级 / 白名单每次进游戏全部丢失。
+loom {
+	runs {
+		client {
+			programArgs '--username', (project.hasProperty('playerName') ? project.playerName : 'ChangHe')
+			// ./gradlew runClient -PquickWorld=eon_test 可以直接进存档，
+			// 省掉「先过标题界面再点世界」——验证服务端启动期逻辑时很有用。
+			if (project.hasProperty('quickWorld')) {
+				programArgs '--quickPlaySingleplayer', project.quickWorld
+			}
+			// 感官探针：-PsenseProbe 打开日志，-PsenseProbeSpawn 额外在玩家身边召唤鬼
+			if (project.hasProperty('senseProbe')) {
+				property 'eon.senseProbe', 'true'
+			}
+			if (project.hasProperty('senseProbeSpawn')) {
+				property 'eon.senseProbeSpawn', 'true'
+			}
+			if (project.hasProperty('senseProbeCreative')) {
+				property 'eon.senseProbeCreative', 'true'
+			}
+			if (project.hasProperty('senseProbeClearWushi')) {
+				property 'eon.senseProbeClearWushi', 'true'
+			}
+			if (project.hasProperty('senseProbeEggs')) {
+				property 'eon.senseProbeEggs', 'true'
+			}
+			if (project.hasProperty('senseProbeEraseGuard')) {
+				property 'eon.senseProbeEraseGuard', 'true'
+			}
+		}
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 17
+	it.options.encoding = 'UTF-8'
+}
+
+java {
+	withSourcesJar()
+	sourceCompatibility = JavaVersion.VERSION_17
+	targetCompatibility = JavaVersion.VERSION_17
+}
+
+jar {
+	inputs.property 'archivesName', project.base.archivesName
+
+	from('LICENSE') {
+		rename { "${it}_${inputs.properties.archivesName}" }
+	}
+}
+
+publishing {
+	publications {
+		create('mavenJava', MavenPublication) {
+			artifactId = archives_base_name
+			from components.java
+		}
+	}
+	repositories {
+	}
+}

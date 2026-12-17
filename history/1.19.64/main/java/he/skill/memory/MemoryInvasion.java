@@ -1,0 +1,2602 @@
+package he.skill.memory;
+
+import com.xie.smfs.api.TameableItemAPI;
+import com.xie.smfs.entity.GhostEntity;
+import he.ExistenceOrNothingness;
+import he.entity.EchoEntity;
+import he.entity.MemoryEchoEntity;
+import he.entity.MemoryItemEntity;
+import he.registry.ModEntities;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.fabric.api.event.player.AttackBlockCallback;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.event.player.UseEntityCallback;
+import net.fabricmc.fabric.api.event.player.UseItemCallback;
+import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
+import net.minecraft.block.ChestBlock;
+import net.minecraft.block.entity.BlockEntity;
+import net.minecraft.block.entity.ChestBlockEntity;
+import net.minecraft.block.enums.ChestType;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityType;
+import net.minecraft.entity.EquipmentSlot;
+import net.minecraft.entity.ItemEntity;
+import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.attribute.EntityAttributes;
+import net.minecraft.entity.mob.MobEntity;
+import net.minecraft.inventory.DoubleInventory;
+import net.minecraft.inventory.Inventory;
+import net.minecraft.item.ItemStack;
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.nbt.StringNbtReader;
+import net.minecraft.registry.Registries;
+import net.minecraft.registry.RegistryKey;
+import net.minecraft.screen.ScreenHandler;
+import net.minecraft.screen.slot.Slot;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.text.Text;
+import net.minecraft.util.ActionResult;
+import net.minecraft.util.Hand;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.TypedActionResult;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.World;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * 一次记忆入侵。
+ *
+ * <p>只有施术者一个人进去，对方留在现实。
+ * 不搭房间、不建墙、不复制地形：直接回到那段记忆的真实坐标上，
+ * 记忆里的东西按记录的位置摆在地上，像一层叠在现实上的旧影子。
+ *
+ * <p>本体在原地留一个「壳」：不能动、不会还手，但会被别人打死；
+ * 壳一死，入侵中断，施术者吃反噬。
+ *
+ * <p>在记忆里不能破坏、不能放置、不能攻击现实里的东西，只能捡记忆里的物品。
+ *
+ * @author 长河
+ * @license MIT
+ */
+public final class MemoryInvasion {
+
+		/** 一次入侵最长 120 秒（范围大了，给够时间走）。 */
+	private static final int DURATION_TICKS = 20 * 120;
+
+	/** 一次最多生成多少个玩家影子，防止一段里 32 个人把客户端压垮。 */
+	private static final int MAX_ECHOES = 24;
+
+	/** 一次最多生成多少个生物/鬼影子。 */
+	private static final int MAX_MOB_ECHOES = 16;
+
+	/** 本体被杀的反噬：最大生命的 20%。 */
+	private static final float BACKLASH = 0.2f;
+
+	private static final Map<UUID, Session> SESSIONS = new HashMap<>();
+
+	private MemoryInvasion() {
+	}
+
+	private static final class Session {
+		UUID caster;
+		/** 这段记忆是谁的：结算只作用于他。 */
+		UUID target;
+		MemorySegment segment;
+		ServerWorld memoryWorld;
+		MemoryDimension.Handle handle;
+		MemoryShell shell;
+		RegistryKey<World> returnDim;
+		Vec3d returnPos;
+		float yaw;
+		float pitch;
+		UUID bodyId;
+		boolean wasInvisible;
+		int ticksLeft;
+		/** 已经回放了多少 tick；东西按记录时间逐件出现。 */
+		int elapsedTicks;
+		final List<UUID> drops = new ArrayList<>();
+		/** 记忆里刷出来的地面复制品：causalId → 实体 UUID，用于按 removedAt 抹掉。 */
+		final Map<String, UUID> groundCopies = new HashMap<>();
+		final List<UUID> echoes = new ArrayList<>();
+		final List<MobEcho> mobEchoes = new ArrayList<>();
+		final List<MemorySegment.StoredObject> objects = new ArrayList<>();
+		final List<ScheduledObject> pendingObjects = new ArrayList<>();
+		final List<ScheduledContainer> pendingContainers = new ArrayList<>();
+		/** 进记忆前的背包计数；退出时用差值判断哪些是记忆复制品。 */
+		final Map<String, Integer> baselineCounts = new HashMap<>();
+		/** 进记忆前每个槽位的物品指纹；鬼槽等级写回时用来找真正的复制品，而不是自己原有的那一件。 */
+		final Map<Integer, String> baselineSlots = new HashMap<>();
+		/** 我们摆出来的记忆容器：方块坐标 → 它装着的那批记忆物件。 */
+		final Map<BlockPos, MemoryContainerView> memoryContainers = new HashMap<>();
+		/** 施术者真正从记忆里拿走的批次：causalId → 数量。 */
+		final Map<String, Integer> takeOrders = new LinkedHashMap<>();
+		/** 施术者在记忆里拆箱销毁的批次：causalId → 数量。 */
+		final Map<String, Integer> destroyOrders = new LinkedHashMap<>();
+		/** 已经通过右键影子夺走的鬼槽，避免同一槽重复下单。 */
+		final Set<String> ghostClaimed = new HashSet<>();
+		/** 退出时补发的鬼槽驾驭物/被塞进容器又取不出的东西。 */
+		final List<ItemStack> pendingGrants = new ArrayList<>();
+		/** N2：本会话在 ContainerBook 占用集合里的会话 id（用施术者 UUID 字符串，同会话唯一）。 */
+		String sessionId;
+		/** F13：上一 tick 打开着的记忆容器视图，用于检测关屏并做 handler/世界/坐标三校验。 */
+		MemoryContainerView openView;
+		/** N2：槽位占用冲突提示节流：physicalKey → 上次提示时的 elapsedTicks。 */
+		final Map<String, Integer> busyWarnAt = new HashMap<>();
+	}
+
+	/** 一件按时间出现的普通物品。 */
+	private static final class ScheduledObject {
+		MemorySegment.StoredObject object;
+		int at;
+
+		ScheduledObject(MemorySegment.StoredObject object, int at) {
+			this.object = object;
+			this.at = at;
+		}
+	}
+
+	/** 同一容器里的东西一起出现，避免一个桶分几十次创建。 */
+	private static final class ScheduledContainer {
+		String key;
+		List<MemorySegment.StoredObject> objects;
+		int at;
+
+		ScheduledContainer(String key, List<MemorySegment.StoredObject> objects, int at) {
+			this.key = key;
+			this.objects = objects;
+			this.at = at;
+		}
+	}
+
+	/**
+	 * 记忆里的一只容器。
+	 *
+	 * <p>每个槽位绑定一个记录批次，而不是把整箱东西当成一组同种类。
+	 * 目标拿走一部分、施术者提前拿走一部分、拆箱销毁剩下的，都按槽位数量算。
+	 */
+	private static final class MemoryContainerView {
+		/** 主锚点：双箱时为坐标较小的那一半，单箱为该箱坐标。 */
+		BlockPos pos;
+		/** 本视图覆盖的全部物理坐标（双箱=左右两半，单箱=自身）；拆箱/关屏时按此注销。 */
+		final List<BlockPos> positions = new ArrayList<>();
+		/** 操作库存：双箱为 54 槽 DoubleInventory，单箱为方块实体自身的 27 槽。 */
+		Inventory inventory;
+		/** 双箱时的两个半箱库存，用于关屏时匹配 vanilla 打开的 DoubleInventory。 */
+		Inventory firstHalf;
+		Inventory secondHalf;
+		/** 是否为 54 槽合并记录（新链 sourceSlot 0..53）；false=旧版每半箱一条/单箱。 */
+		boolean combined;
+		final Map<Integer, ViewSlot> slots = new LinkedHashMap<>();
+	}
+
+	private static final class ViewSlot {
+		int slot;
+		MemorySegment.StoredObject object;
+		/** 施术者从这一槽拿走的数量；目标拿走的部分由 object.remaining 反映。 */
+		int taken;
+		/** 上一次看到的实际数量，用来区分“施术者拿走”和“目标现实中拿走”。 */
+		int display;
+	}
+
+	/** 一只生物影子的回放状态；实体本身用原版实体类型生成，只是被冻住。 */
+	private static final class MobEcho {
+		UUID id;
+		MemorySegment.Track track;
+		int originX;
+		int originY;
+		int originZ;
+		int age;
+		int frameIndex;
+		/** F14/N6：这段影子轨迹最后一帧的段内 tick；播完即冻结在末帧，不再循环重播。 */
+		int endTick;
+
+		MemorySegment.Frame frameAt(int t) {
+			while (frameIndex + 1 < track.frames.size()
+					&& track.frames.get(frameIndex + 1).t <= t) {
+				frameIndex++;
+			}
+			while (frameIndex > 0 && track.frames.get(frameIndex).t > t) {
+				frameIndex--;
+			}
+			return track.frames.get(frameIndex);
+		}
+
+		MemorySegment.Frame nextFrame() {
+			int next = Math.min(frameIndex + 1, track.frames.size() - 1);
+			return track.frames.get(next);
+		}
+	}
+
+	public static void init() {
+		ServerTickEvents.END_SERVER_TICK.register(MemoryInvasion::tick);
+		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+			if (handler.player == null) {
+				return;
+			}
+			UUID uuid = handler.player.getUuid();
+			Session session = SESSIONS.get(uuid);
+			// F13：断线先清 ContainerBook 的 OPEN_CONTAINERS 并拿回绑定 sessionId，
+			// 再释放该会话占用的全部物理槽位（N2）；try/finally 保证异常时也有兜底清理。
+			String boundSession = ContainerBook.clearOpenContainer(uuid);
+			try {
+				if (session != null) {
+					String sid = session.sessionId != null && !session.sessionId.isEmpty()
+							? session.sessionId : boundSession;
+					if (!sid.isEmpty()) {
+						ContainerBook.releaseSession(sid);
+					}
+					discard(session, handler.player);
+				} else if (!boundSession.isEmpty()) {
+					// 会话表已不在（例如已 finish），但 OPEN_CONTAINERS 还绑着占用，照样释放。
+					ContainerBook.releaseSession(boundSession);
+				}
+			} finally {
+				// 兜底：断线时玩家可能正开着末影箱/光标；discard 内的清理若中途异常，
+				// 这里再扫一次背包+末影箱+光标，确保没有 eon_memory_copy 残留。
+				try {
+					purgeAllMemoryCopies(handler.player);
+				} catch (Throwable ignored) {
+					// 断线清理路径不能再向外抛异常
+				}
+			}
+		});
+
+		// 记忆里只能看和捡；唯一例外是记忆容器，允许打开取里面的复制品。
+		UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
+			if (player instanceof ServerPlayerEntity serverPlayer && isInside(serverPlayer)) {
+				return isMemoryContainer(world, hitResult.getBlockPos())
+						? ActionResult.PASS : ActionResult.FAIL;
+			}
+			return ActionResult.PASS;
+		});
+		AttackBlockCallback.EVENT.register((player, world, hand, pos, direction) -> {
+			if (player instanceof ServerPlayerEntity serverPlayer && isInside(serverPlayer)) {
+				// 记忆里只能拆我们摆出来的记忆容器；拆掉等于把里面的复制品销毁。
+				return isMemoryContainerAt(serverPlayer, pos) ? ActionResult.PASS : ActionResult.FAIL;
+			}
+			return ActionResult.PASS;
+		});
+		AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) ->
+				player instanceof ServerPlayerEntity serverPlayer && isInside(serverPlayer)
+						? ActionResult.FAIL : ActionResult.PASS);
+		// 记忆里的生物只能看，不能喂、骑、交易或拴绳。
+		// 唯一例外：右键目标影子可以夺走他鬼槽里的鬼，不会再变成地上的驾驭物。
+		UseEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
+			if (!(player instanceof ServerPlayerEntity serverPlayer) || !isInside(serverPlayer)) {
+				return ActionResult.PASS;
+			}
+			if (entity instanceof MemoryEchoEntity echo && takeGhostSlot(serverPlayer, echo)) {
+				return ActionResult.SUCCESS;
+			}
+			return ActionResult.FAIL;
+		});
+		UseItemCallback.EVENT.register((player, world, hand) ->
+				player instanceof ServerPlayerEntity serverPlayer && isInside(serverPlayer)
+						? TypedActionResult.fail(player.getStackInHand(hand))
+						: TypedActionResult.pass(ItemStack.EMPTY));
+		PlayerBlockBreakEvents.BEFORE.register((world, player, pos, state, blockEntity) -> {
+			if (player instanceof ServerPlayerEntity serverPlayer && isInside(serverPlayer)) {
+				breakMemoryContainer(serverPlayer, world, pos, state, blockEntity);
+				// 不管是不是记忆容器，原版破坏都取消：记忆里的方块不掉落。
+				return false;
+			}
+			return true;
+		});
+	}
+
+	/**
+	 * 进入一段记忆，默认目标就是施术者自己。
+	 *
+	 * @return 错误信息；{@code null} 表示成功
+	 */
+	public static String enter(ServerPlayerEntity caster, int index) {
+		return caster == null ? "§c只能由玩家执行" : enter(caster, caster.getUuid(), index);
+	}
+
+	/**
+	 * 进入某一段记忆，并指定这段记忆归属的玩家。
+	 *
+	 * <p>面板选的是「谁的记忆 + 哪一段」：记忆里的东西只取目标玩家名下的，
+	 * 退出时也只清目标玩家的现实物品。目标必须在线——离线玩家的背包不读，
+	 * 免得在没有实时数据的时候乱改存档。
+	 *
+	 * @return 错误信息；{@code null} 表示成功
+	 */
+	public static String enter(ServerPlayerEntity caster, UUID targetUuid, int index) {
+		if (caster == null) {
+			return "§c只能由玩家执行";
+		}
+		if (!MemoryRecorder.isEnabled(caster)) {
+			return "§c你没有驾驭鬼母";
+		}
+		if (targetUuid == null) {
+			return "§c没有选中记忆的主人";
+		}
+		if (SESSIONS.containsKey(caster.getUuid())) {
+			return "§c你已经在记忆里";
+		}
+		MinecraftServer server = caster.getServer();
+		if (server == null) {
+			return "§c服务器未就绪";
+		}
+		ServerPlayerEntity target = server.getPlayerManager().getPlayer(targetUuid);
+		if (target == null) {
+			return "§c目标玩家不在线，记忆对不上现实";
+		}
+		// 先拿段引用，再收尾当前段：收尾可能把最老的一段挤掉，段索引会整体前移。
+		MemorySegment segment = MemoryTimeline.get(caster.getUuid(), index);
+		if (segment == null) {
+			return "§c没有第 " + index + " 段记忆";
+		}
+		if (!segment.hasParticipant(targetUuid)) {
+			return "§c第 " + index + " 段记忆里没有 " + target.getName().getString();
+		}
+		if (segment.version < 9) {
+			// v8 及更早的段是“先有人、后有容器/鬼槽/合成”的旧格式：
+			// 里面的箱子没有内容、鬼槽没有鬼、合成链也断着。不要装作能追溯，直接提示重录。
+			boolean hasContainer = false;
+			for (MemorySegment.StoredObject object : segment.objects) {
+				if ("container".equals(object.source)) {
+					hasContainer = true;
+					break;
+				}
+			}
+			if (!hasContainer) {
+				caster.sendMessage(Text.literal("§7这段记忆是旧格式（v" + segment.version
+						+ "），没有容器/鬼槽/合成数据；想验收这条链，请让目标重新录一段"), false);
+			}
+		}
+		// 把当前还没封口的一段先收尾，这样刚丢下的东西也能立刻进记忆。
+		MemoryRecorder.suspend(caster);
+		MemoryDimension.Handle handle = MemoryDimension.create(server);
+		if (handle == null) {
+			return "§c临时记忆世界创建失败";
+		}
+		ServerWorld memoryWorld = handle.world;
+
+		Session session = new Session();
+		session.caster = caster.getUuid();
+		session.target = targetUuid;
+		session.segment = segment;
+		session.memoryWorld = memoryWorld;
+		session.handle = handle;
+		session.returnDim = caster.getServerWorld().getRegistryKey();
+		session.returnPos = caster.getPos();
+		session.yaw = caster.getYaw();
+		session.pitch = caster.getPitch();
+		session.wasInvisible = caster.isInvisible();
+		session.ticksLeft = DURATION_TICKS;
+		// N2：一个施术者同时只有一个活跃会话，用其 UUID 字符串作为占用集合的 sessionId。
+		session.sessionId = caster.getUuid().toString();
+		// 进记忆前的真实背包计数。记忆里的东西不再写唯一 NBT，
+		// 退出时用「现在比进来时多出来的部分」判断哪些是记忆复制品。
+		session.baselineCounts.putAll(countItemsByKind(caster));
+		for (int i = 0; i < caster.getInventory().size(); i++) {
+			session.baselineSlots.put(i, itemKind(caster.getInventory().getStack(i)));
+		}
+		// 新格式的记录已经把身上的鬼和普通背包写进 segment；v1-v4 没有完整背包，进谁就补谁的当前持有物。
+		if (segment.version < 5) {
+			collectHeldObjects(session, server, targetUuid);
+		}
+		for (MemorySegment.StoredObject object : segment.objects) {
+			if (session.objects.size() >= MemoryRecorder.MAX_OBJECTS_PER_SEGMENT) {
+				break;
+			}
+			// F04：快照外/建模失败对象不进会话。先按录制半径补一次越界标记（幂等、WARN 去重），
+			// 已经 missing（如原容器缺失）的直接跳过：不进 pendingObjects/pendingContainers、不铺块、不显示。
+			if (!object.missing) {
+				MemoryVolume.markMissingIfOutOfRange(object);
+			}
+			if (object.missing) {
+				continue;
+			}
+			// 容器是场景本身的一部分：开段时扫到的箱子，不管目标有没有开过，
+			// 里面记录时的东西都应该能在记忆里看到；否则“提前去箱子里拿”永远是空箱。
+			if (!object.owns(targetUuid) && !"container".equals(object.source)) {
+				continue;
+			}
+			// 背包快照不是记忆场景里的物件。旧段曾把整包东西记成 inventory:
+			// 可拾取物，进记忆时会像把背包倒在地上；这里统一不再铺它们。
+			// 新段里唯一鬼物也可能被记成 inventory:（用于因果追溯），同样不该落地。
+			if (isInventorySnapshot(object) || "inventory".equals(object.source)) {
+				continue;
+			}
+			// 进自己的记忆时滤掉自己身上带着的鬼和鬼槽，
+			// 避免脚边刷出自己的驾驭物；进别人的记忆时，别人的鬼正是要追溯的目标。
+			if (targetUuid.equals(caster.getUuid())
+					&& !"container".equals(object.source)
+					&& isCarriedBy(object, caster.getUuid())) {
+				continue;
+			}
+			if (!hasObject(session, object.causalId)) {
+				session.objects.add(object);
+			}
+		}
+		// 同一件东西可能先掉在地上、后被捡进背包，旧记录会同时留下
+		// ground 和 inventory 两份；v5 及更早的段没有时间戳，直接按
+		// 内容 + 归属做一次去重，避免进记忆后地上出现两份。
+		List<MemorySegment.StoredObject> deduped = dedupeObjects(session.objects);
+		session.objects.clear();
+		session.objects.addAll(deduped);
+
+		ServerWorld back = caster.getServerWorld();
+		EchoEntity body = ModEntities.ECHO.create(back);
+		if (body != null) {
+			body.refreshPositionAndAngles(caster.getX(), caster.getY(), caster.getZ(), caster.getYaw(), 0);
+			body.setAiDisabled(true);
+			body.setSilent(true);
+			body.setPersistent();
+			body.setTargetPlayer(caster.getUuid(), caster.getName().getString());
+			body.copyEquipmentFrom(caster);
+			body.setForwardDamage(false);
+			for (EquipmentSlot slot : EquipmentSlot.values()) {
+				body.setEquipmentDropChance(slot, 0.0f);
+			}
+			body.setCustomName(Text.literal("〔本体〕").append(caster.getDisplayName()));
+			body.setCustomNameVisible(true);
+			var maxHealth = body.getAttributeInstance(EntityAttributes.GENERIC_MAX_HEALTH);
+			if (maxHealth != null) {
+				maxHealth.setBaseValue(caster.getMaxHealth());
+			}
+			body.setHealth(caster.getMaxHealth());
+			back.spawnEntity(body);
+			session.bodyId = body.getUuid();
+		}
+
+		MemoryShell shell = new MemoryShell(memoryWorld, segment, 0, 0);
+		shell.buildCenter();
+		session.shell = shell;
+		scheduleObjects(session);
+		spawnDueObjects(session, caster);
+		spawnEchoes(session, memoryWorld, shell);
+		Vec3d spawn = shell.spawn();
+		caster.teleport(memoryWorld, spawn.x, spawn.y, spawn.z, caster.getYaw(), caster.getPitch());
+		caster.setInvisible(true);
+		caster.addStatusEffect(new net.minecraft.entity.effect.StatusEffectInstance(
+				net.minecraft.entity.effect.StatusEffects.SLOW_FALLING, 100, 0, false, false, false));
+		SESSIONS.put(caster.getUuid(), session);
+		// F13/N2：把可能残留的 OPEN_CONTAINERS 条目绑定到本会话，断线时 clearOpenContainer 能拿回 sessionId。
+		ContainerBook.bindOpenSession(caster.getUuid(), session.sessionId);
+		caster.sendMessage(Text.literal("§d你走进了 " + target.getName().getString()
+				+ " 的第 " + index + " 段记忆 §7（本体留在原地）"), false);
+		return null;
+	}
+
+	/** 主动退出，仍然结算已经拿到的东西。 */
+	public static boolean exit(ServerPlayerEntity caster) {
+		Session session = caster == null ? null : SESSIONS.get(caster.getUuid());
+		if (session == null) {
+			return false;
+		}
+		finish(session, caster, true);
+		return true;
+	}
+
+	public static boolean isInside(ServerPlayerEntity caster) {
+		return caster != null && SESSIONS.containsKey(caster.getUuid());
+	}
+
+	/**
+	 * 记忆里可交互的方块：任何带物品栏的容器。
+	 *
+	 * <p>记忆场景会把现实里的箱子原样铺回来，它们没有内容、但能打开；
+	 * 记录过的容器则由我们换成装满记忆复制品的木桶。只认木桶会让
+	 * 场景里看得见的箱子全都点不开，所以这里放宽到所有 Inventory。
+	 */
+	private static boolean isMemoryContainer(World world, BlockPos pos) {
+		if (world == null || pos == null) {
+			return false;
+		}
+		// 末影箱连着现实玩家的末影箱，不能借记忆场景把它打开。
+		if (world.getBlockState(pos).isOf(Blocks.ENDER_CHEST)) {
+			return false;
+		}
+		return world.getBlockEntity(pos) instanceof Inventory;
+	}
+
+	private static boolean isMemoryContainerAt(ServerPlayerEntity player, BlockPos pos) {
+		Session session = player == null ? null : SESSIONS.get(player.getUuid());
+		return session != null && pos != null && session.memoryContainers.containsKey(pos);
+	}
+
+	/**
+	 * 拆掉一只记忆容器：把里面的复制品销毁，退出时从目标现实里对应抹掉。
+	 *
+	 * <p>只认我们摆出来的容器；场景里复制出来的普通箱子仍然拆不动。
+	 * 箱子里已经被施术者先拿走的格子不会重复记销毁。
+	 */
+	private static void breakMemoryContainer(ServerPlayerEntity player, World world, BlockPos pos,
+			BlockState state, BlockEntity blockEntity) {
+		Session session = player == null ? null : SESSIONS.get(player.getUuid());
+		if (session == null || pos == null) {
+			return;
+		}
+		// 只作用于本会话登记过的记忆箱坐标；场景里复制出来但没登记的箱子拆不动（事件层已拦）。
+		MemoryContainerView view = session.memoryContainers.remove(pos);
+		if (view == null) {
+			// 双箱两半都登记了同一 view，理论上 remove(pos) 必中；这里兜底按坐标反查。
+			for (MemoryContainerView candidate : new ArrayList<>(session.memoryContainers.values())) {
+				if (candidate.positions.contains(pos)) {
+					view = candidate;
+					break;
+				}
+			}
+			if (view == null) {
+				return;
+			}
+		}
+		// 双箱视图在左右两半坐标上都登记了，拆一只等于整组销毁，把另一半的登记也摘掉。
+		for (BlockPos registered : view.positions) {
+			session.memoryContainers.remove(registered);
+		}
+		Inventory inventory = view.inventory;
+		if (inventory == null && blockEntity instanceof Inventory beInventory) {
+			inventory = beInventory;
+		}
+		if (inventory != null) {
+			// 先按视图里每个批次还剩多少下单；不能按种类汇总，
+			// 否则两个同种类堆会互相顶替，拆箱销毁错目标。
+			// N2：拆箱是整箱物理销毁，先做一遍纯预检——任一物理槽被其他会话占用就整箱中止：
+			// 不占槽、不下单、不清空、不置 AIR，避免半箱销毁或错扣目标现实。
+			List<ViewSlot> toDestroy = new ArrayList<>();
+			for (ViewSlot slot : view.slots.values()) {
+				int desired = Math.max(0, slot.object.countAt(session.elapsedTicks) - slot.taken);
+				if (desired <= 0) {
+					continue;
+				}
+				BlockPos phys = physicalSlotPos(view, slot.slot);
+				int physSlot = physicalSlotIndex(view, slot.slot);
+				if (isSlotBusyByOther(session, phys, physSlot)) {
+					warnSlotBusy(session, player, phys, physSlot);
+					return;
+				}
+				toDestroy.add(slot);
+			}
+			for (ViewSlot slot : toDestroy) {
+				int desired = Math.max(0, slot.object.countAt(session.elapsedTicks) - slot.taken);
+				BlockPos phys = physicalSlotPos(view, slot.slot);
+				int physSlot = physicalSlotIndex(view, slot.slot);
+				// 预检通过后正式占用（同会话重入返回 true），再记销毁单。
+				tryOccupySlot(session, phys, physSlot);
+				addDestroyOrder(session, slot.object.causalId, desired);
+			}
+			for (int i = 0; i < inventory.size(); i++) {
+				ItemStack actual = inventory.getStack(i);
+				if (!actual.isEmpty() && !CausalLedger.isMemoryCopy(actual)) {
+					// 施术者自己塞进来的真实物品，拆箱时原样还他，不能跟着销毁。
+					session.pendingGrants.add(actual.copy());
+				}
+				inventory.setStack(i, ItemStack.EMPTY);
+			}
+			inventory.markDirty();
+		}
+		if (world instanceof ServerWorld serverWorld) {
+			// 双箱两半都登记在 view.positions：取消原版破坏后必须把两半都置 AIR，
+			// 否则另一半会残留成空箱；单箱时 positions 只有自身。
+			for (BlockPos registered : view.positions) {
+				serverWorld.setBlockState(registered, Blocks.AIR.getDefaultState(),
+						net.minecraft.block.Block.NOTIFY_ALL);
+			}
+			try {
+				serverWorld.syncWorldEvent(null, 2001, pos,
+						net.minecraft.block.Block.getRawIdFromState(state));
+			} catch (RuntimeException ignored) {
+				// 只是破碎音效/粒子，失败不影响销毁
+			}
+		}
+	}
+
+	/** 记忆世界维度 id，占用 key 一律用它，不硬编码维度名。 */
+	private static String memoryDimension(Session session) {
+		return session.memoryWorld.getRegistryKey().getValue().toString();
+	}
+
+	/** 视图内操作槽位 → 物理方块坐标：双箱 slot&lt;27 在前半（坐标较小半箱），否则后半；单箱即锚点。 */
+	private static BlockPos physicalSlotPos(MemoryContainerView view, int slot) {
+		if (view.combined && view.positions.size() >= 2) {
+			return slot < 27 ? view.positions.get(0) : view.positions.get(1);
+		}
+		return view.pos;
+	}
+
+	/** 视图内操作槽位 → 该物理半箱 BE 内的局部槽号（双箱第二半要减 27），保证占用 key 是真物理槽位。 */
+	private static int physicalSlotIndex(MemoryContainerView view, int slot) {
+		if (view.combined && view.positions.size() >= 2 && slot >= 27) {
+			return slot - 27;
+		}
+		return slot;
+	}
+
+	/** N2：占用一个记忆容器物理槽位；key 一律由 {@link ContainerBook#physicalKey} 生成，不自行拼串。 */
+	private static boolean tryOccupySlot(Session session, BlockPos pos, int physicalSlot) {
+		if (session == null || session.sessionId == null || pos == null) {
+			return true;
+		}
+		return ContainerBook.tryOccupySlot(session.sessionId, memoryDimension(session),
+				pos.getX(), pos.getY(), pos.getZ(), physicalSlot);
+	}
+
+	/** N2：纯预检该物理槽是否正被其他会话占用（不写入占用集合），拆箱整箱中止前用。 */
+	private static boolean isSlotBusyByOther(Session session, BlockPos pos, int physicalSlot) {
+		if (session == null || session.sessionId == null || pos == null) {
+			return false;
+		}
+		return ContainerBook.isSlotOccupiedByOther(session.sessionId, memoryDimension(session),
+				pos.getX(), pos.getY(), pos.getZ(), physicalSlot);
+	}
+
+	/** N2：占用冲突提示按 physicalKey 节流（40 tick=2 秒一次），避免每 tick 刷屏。 */
+	private static void warnSlotBusy(Session session, ServerPlayerEntity player, BlockPos pos, int physicalSlot) {
+		if (session == null || player == null || pos == null) {
+			return;
+		}
+		String key = ContainerBook.physicalKey(memoryDimension(session),
+				pos.getX(), pos.getY(), pos.getZ(), physicalSlot);
+		Integer last = session.busyWarnAt.get(key);
+		if (last == null || session.elapsedTicks - last >= 40) {
+			session.busyWarnAt.put(key, session.elapsedTicks);
+			MemoryUi.slotOccupied(player);
+		}
+	}
+
+	private static void addDestroyOrder(Session session, String causalId, int amount) {
+		if (session == null || causalId == null || causalId.isEmpty() || amount <= 0) {
+			return;
+		}
+		if (session.target != null && session.target.equals(session.caster)) {
+			// 自己的记忆只能回看，拆箱不销毁自己现实里的东西。
+			return;
+		}
+		MemorySegment.StoredObject object = findObject(session, causalId);
+		int cap = object == null ? amount : recordedCount(object);
+		int already = session.destroyOrders.getOrDefault(causalId, 0);
+		int destroy = Math.min(amount, Math.max(0, cap - already));
+		if (destroy > 0) {
+			session.destroyOrders.merge(causalId, destroy, Integer::sum);
+		}
+	}
+
+	private static void tick(MinecraftServer server) {
+		if (SESSIONS.isEmpty()) {
+			return;
+		}
+		for (Session session : new ArrayList<>(SESSIONS.values())) {
+			ServerPlayerEntity caster = server.getPlayerManager().getPlayer(session.caster);
+			if (caster == null || caster.isDead()) {
+				discard(session);
+				continue;
+			}
+			ServerWorld back = server.getWorld(session.returnDim);
+			if (back != null && session.bodyId != null) {
+				Entity body = back.getEntity(session.bodyId);
+				if (body instanceof LivingEntity living && living.isDead()) {
+					caster.damage(caster.getDamageSources().magic(), caster.getMaxHealth() * BACKLASH);
+					caster.sendMessage(Text.literal("§c本体被杀，记忆把你吐了出来"), false);
+					finish(session, caster, false);
+					continue;
+				}
+			}
+			if (caster.getServerWorld() != session.memoryWorld) {
+				finish(session, caster, true);
+				continue;
+			}
+			if (session.shell != null) {
+				session.shell.tick(caster);
+			}
+			session.elapsedTicks++;
+			spawnDueObjects(session, caster);
+			tickMemoryContainers(session, caster);
+			// F13：每 tick 轮询 currentScreenHandler 切换，关屏时做三要素校验并释放占用。
+			tickContainerScreen(session, caster);
+			tickGroundRemovals(session);
+			tickMobEchoes(session);
+			if (--session.ticksLeft <= 0) {
+				caster.sendMessage(Text.literal("§7记忆到头了"), false);
+				// N6：120s 到期强制结算并弹出：先关掉可能开着的容器界面，避免带着 GUI 被传送。
+				try {
+					caster.closeHandledScreen();
+				} catch (Throwable ignored) {
+					// 界面已关闭时忽略
+				}
+				finish(session, caster, true);
+			}
+		}
+	}
+
+	/**
+	 * 把参与者「已经拿在手里」的东西补进记忆。
+	 *
+	 * <p>地面和箱子由 {@link MemoryRecorder} 记；这里补两种：
+	 * 背包里的鬼眼，以及已经嵌进鬼槽的鬼。
+	 * 不补普通背包物品——那会把整包东西都变成可追溯目标，成本和副作用都太大。
+	 */
+	private static void collectHeldObjects(Session session, MinecraftServer server, UUID targetUuid) {
+		MemorySegment segment = session.segment;
+		TameableItemAPI api = ExistenceOrNothingness.tameable();
+		for (MemorySegment.Participant participant : segment.participants) {
+			if (!participant.uuid.equals(targetUuid.toString())) {
+				continue;
+			}
+			ServerPlayerEntity player;
+			try {
+				player = server.getPlayerManager().getPlayer(UUID.fromString(participant.uuid));
+			} catch (RuntimeException ignored) {
+				continue;
+			}
+			if (player == null) {
+				continue;
+			}
+			var inventory = player.getInventory();
+			for (int i = 0; i < inventory.size(); i++) {
+				ItemStack stack = inventory.getStack(i);
+				if (CausalLedger.isUniqueGhostItem(stack) && !CausalLedger.isMemoryCopy(stack)) {
+					String type = CausalLedger.ghostTypeOf(stack);
+					if (!type.isEmpty()) {
+						addObject(session, player, stack, CausalLedger.ghostId(player.getUuid(), type),
+								participant.x, participant.y, participant.z);
+					}
+				}
+			}
+			// v1-v4 没有完整背包，也不要补当前普通背包：
+			// 那会把整包东西变成记忆里的可拾取物，进记忆就像被倒了一地。
+			if (api == null) {
+				continue;
+			}
+			for (int slot = 0; slot < 10; slot++) {
+				try {
+					ItemStack stack = api.getGhostSlotItem(player, slot);
+					if (stack == null || stack.isEmpty()) {
+						continue;
+					}
+					String type = api.getGhostType(stack);
+					if (type == null || type.isEmpty()) {
+						continue;
+					}
+					String causalId = CausalLedger.ghostSlotId(player.getUuid(), slot, type);
+					addObject(session, player, stack, causalId, participant.x, participant.y, participant.z);
+				} catch (Throwable ignored) {
+					// 未解锁槽位
+				}
+			}
+		}
+	}
+
+	private static void addObject(Session session, ServerPlayerEntity owner, ItemStack stack,
+			String causalId, double x, double y, double z) {
+		addObject(session, owner, stack, causalId, x, y, z, "inventory", "");
+	}
+
+	private static void addObject(Session session, ServerPlayerEntity owner, ItemStack stack,
+			String causalId, double x, double y, double z, String source, String containerKey) {
+		if (session.objects.size() >= MemoryRecorder.MAX_OBJECTS_PER_SEGMENT) {
+			return;
+		}
+		if (causalId == null || causalId.isEmpty() || hasObject(session, causalId)) {
+			return;
+		}
+		if (session.target != null && session.target.equals(session.caster)
+				&& isCarriedId(causalId, session.caster)) {
+			return;
+		}
+		String snbt = stack.writeNbt(new NbtCompound()).toString();
+		if (snbt.length() > 8192) {
+			return;
+		}
+		MemorySegment.StoredObject object = new MemorySegment.StoredObject();
+		object.causalId = causalId;
+		object.itemSnbt = snbt;
+		object.x = x - session.segment.x;
+		object.y = y - session.segment.y;
+		object.z = z - session.segment.z;
+		// 进记忆时补采的持有物视为“一开始就在身上”，t=0。
+		object.t = 0;
+		object.addOwner(session.target);
+		object.source = source;
+		object.containerKey = containerKey == null ? "" : containerKey;
+		session.objects.add(object);
+		CausalLedger.observe(owner, causalId, stack, session.segment.dimension, x, y, z);
+	}
+
+	private static boolean hasObject(Session session, String causalId) {
+		for (MemorySegment.StoredObject object : session.objects) {
+			if (causalId.equals(object.causalId)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** 旧段的整包背包快照：不是场景里的物件，永远不铺到地上。 */
+	private static boolean isInventorySnapshot(MemorySegment.StoredObject object) {
+		return object != null && "inventory".equals(object.source)
+				&& object.causalId != null && object.causalId.startsWith("inventory:");
+	}
+
+	private static boolean isCarriedBy(MemorySegment.StoredObject object, UUID uuid) {
+		return object != null && isCarriedId(object.causalId, uuid);
+	}
+
+	/** 这个 id 是不是这名玩家身上带着的东西（背包鬼眼 / 鬼槽 / 背包快照）。 */
+	private static boolean isCarriedId(String causalId, UUID uuid) {
+		if (causalId == null || uuid == null) {
+			return false;
+		}
+		String prefix = uuid.toString();
+		return causalId.startsWith("ghostslot:" + prefix + ":")
+				|| causalId.startsWith("ghost:" + prefix + ":")
+				|| causalId.startsWith("inventory:" + prefix + ":");
+	}
+
+	/**
+	 * 同一件东西先掉在地上、后来被捡进背包时，记录会同时留下
+	 * ground 和 inventory 两份。它们内容相同、归属相同，只是来源不同；
+	 * 这里只处理「一比一」的跨来源重复，保留更接近段尾状态的那份。
+	 *
+	 * <p>同一来源的多份（比如地上真的有 8 个面包）不合并，避免把真实数量吃掉。
+	 */
+	private static List<MemorySegment.StoredObject> dedupeObjects(List<MemorySegment.StoredObject> objects) {
+		Map<String, List<MemorySegment.StoredObject>> groups = new LinkedHashMap<>();
+		for (MemorySegment.StoredObject object : objects) {
+			groups.computeIfAbsent(dedupeKey(object), ignored -> new ArrayList<>()).add(object);
+		}
+		List<MemorySegment.StoredObject> result = new ArrayList<>();
+		for (List<MemorySegment.StoredObject> group : groups.values()) {
+			if (group.size() <= 1) {
+				result.addAll(group);
+				continue;
+			}
+			Set<String> sources = new HashSet<>();
+			for (MemorySegment.StoredObject object : group) {
+				sources.add(object.source);
+			}
+			// 只合并“地上捡起来”的同一条：ground + inventory。
+			// 容器里的东西和背包里的东西即使 NBT 一模一样，也是两件独立的物品；
+			// 以前这里会把箱子里的驾驭物当成背包里那件的重复项删掉，箱子就空了。
+			boolean groundPicked = sources.size() == 2 && sources.contains("ground")
+					&& sources.contains("inventory");
+			if (!groundPicked || group.size() != 2) {
+				result.addAll(group);
+				continue;
+			}
+			MemorySegment.StoredObject chosen = group.get(0);
+			for (MemorySegment.StoredObject candidate : group) {
+				if (sourcePriority(candidate.source) > sourcePriority(chosen.source)) {
+					chosen = candidate;
+				}
+			}
+			result.add(chosen);
+		}
+		return result;
+	}
+
+	private static String dedupeKey(MemorySegment.StoredObject object) {
+		if ("container".equals(object.source)) {
+			// 同一口箱子里的两叠面包不能因为长得一样就并成一件；
+			// 每个槽位都是独立批次，按 causalId 保留。
+			return object.causalId;
+		}
+		List<String> owners = new ArrayList<>(object.owners);
+		owners.sort(String::compareTo);
+		return object.itemSnbt + "|" + String.join(",", owners);
+	}
+
+	private static int sourcePriority(String source) {
+		if ("ghost_slot".equals(source)) {
+			return 4;
+		}
+		if ("inventory".equals(source)) {
+			return 3;
+		}
+		if ("container".equals(source)) {
+			return 2;
+		}
+		return 1;
+	}
+
+	private static void scheduleObjects(Session session) {
+		Map<String, List<MemorySegment.StoredObject>> containers = new LinkedHashMap<>();
+		int order = 0;
+		for (MemorySegment.StoredObject object : session.objects) {
+			// F04：missing 对象不进 pendingObjects/pendingContainers，不铺块、不显示、不补位。
+			if (object.missing) {
+				continue;
+			}
+			// 鬼槽不是地面掉落物：它只存在于目标的鬼槽里。
+			// 以前这里漏了 ghost_slot，导致驾驭物在记忆里直接变成 ItemEntity 爆一地。
+			if ("ghost_slot".equals(object.source)) {
+				continue;
+			}
+			// 目标身上带着的鬼眼不铺成地面掉落物：
+			// 装备槽里的已经由影子渲染；背包里的再刷一份，影子拿起来用就会像“驾驭物爆地”。
+			if ("inventory".equals(object.source)
+					&& object.causalId != null && object.causalId.startsWith("ghost:")) {
+				continue;
+			}
+			int at = object.t;
+			// v5 及更早的段没有时间戳。全部按 0 放会又变成“一瞬间全出来”，
+			// 所以旧段按记录顺序错开；新段严格按记录时间。
+			if (session.segment.version < 6 && at <= 0) {
+				at = 10 + order * 8;
+			}
+			at = Math.max(0, Math.min(DURATION_TICKS - 20, at));
+			order++;
+			if ("container".equals(object.source)) {
+				if (object.countAt(0) <= 0) {
+					// 记录时这个槽位已经被目标拿空/换成别的东西，不要为 0 件物品建容器。
+					continue;
+				}
+				String key = object.containerKey.isEmpty()
+						? "pos:" + object.x + "," + object.y + "," + object.z
+						: object.containerKey;
+				containers.computeIfAbsent(key, ignored -> new ArrayList<>()).add(object);
+			} else {
+				session.pendingObjects.add(new ScheduledObject(object, at));
+			}
+		}
+		for (Map.Entry<String, List<MemorySegment.StoredObject>> entry : containers.entrySet()) {
+			// 容器是场景的一部分：进记忆就该在原地，不能等回放到第 60 秒
+			// 才凭空出现一个桶。里面的东西也一次性摆好；地面掉落物才按时间出现。
+			session.pendingContainers.add(new ScheduledContainer(entry.getKey(), entry.getValue(), 0));
+		}
+	}
+
+	/** 这件鬼眼在记录时是不是正被目标拿在手里/穿在身上。 */
+	private static boolean isEquippedGhost(Session session, MemorySegment.StoredObject object) {
+		if (session == null || session.segment == null || object == null
+				|| object.causalId == null || !object.causalId.startsWith("ghost:")) {
+			return false;
+		}
+		String rest = object.causalId.substring("ghost:".length());
+		int colon = rest.indexOf(':');
+		if (colon < 0) {
+			return false;
+		}
+		String uuid = rest.substring(0, colon);
+		String type = rest.substring(colon + 1);
+		if (type.isEmpty()) {
+			return false;
+		}
+		for (MemorySegment.Track track : session.segment.tracks) {
+			if (!uuid.equals(track.uuid) || track.gear.isEmpty()) {
+				continue;
+			}
+			MemorySegment.Gear gear = gearAt(track, object.t);
+			if (gear == null) {
+				continue;
+			}
+			for (String snbt : new String[]{
+					gear.main, gear.off, gear.head, gear.chest, gear.legs, gear.feet}) {
+				ItemStack stack = parse(snbt);
+				if (!stack.isEmpty() && type.equals(CausalLedger.ghostTypeOf(stack))) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	private static MemorySegment.Gear gearAt(MemorySegment.Track track, int t) {
+		MemorySegment.Gear found = null;
+		for (MemorySegment.Gear gear : track.gear) {
+			if (gear.t > t) {
+				break;
+			}
+			found = gear;
+		}
+		return found == null ? track.gear.get(0) : found;
+	}
+
+	/** 每 tick 只放已经到时间的东西，不再一进门就把整段倒出来。 */
+	private static void spawnDueObjects(Session session, ServerPlayerEntity caster) {
+		if (session.shell == null) {
+			return;
+		}
+		Iterator<ScheduledObject> objects = session.pendingObjects.iterator();
+		while (objects.hasNext()) {
+			ScheduledObject scheduled = objects.next();
+			if (scheduled.at > session.elapsedTicks) {
+				continue;
+			}
+			spawnMemoryItem(session, caster, session.shell, scheduled.object);
+			objects.remove();
+		}
+		Iterator<ScheduledContainer> containers = session.pendingContainers.iterator();
+		while (containers.hasNext()) {
+			ScheduledContainer scheduled = containers.next();
+			if (scheduled.at > session.elapsedTicks) {
+				continue;
+			}
+			// F04：整组都 missing（原箱缺失/越界）时直接丢弃，不派发、不补位、不造箱。
+			boolean anyLive = false;
+			for (MemorySegment.StoredObject object : scheduled.objects) {
+				if (object != null && !object.missing) {
+					anyLive = true;
+					break;
+				}
+			}
+			if (anyLive) {
+				spawnMemoryContainers(session, caster, session.shell, scheduled.objects);
+			}
+			containers.remove();
+		}
+	}
+
+	/**
+	 * 记忆掉落物被施术者捡起时调用。
+	 *
+	 * <p>只记“从哪一批拿了多少”，不在这里判断现实里能不能扣；
+	 * 真正结算留到退出时逐单追溯。这样中途吃东西/丢东西也不会把账算错。
+	 */
+	public static void onMemoryItemPicked(ServerPlayerEntity player, String causalId, int amount) {
+		if (player == null || causalId == null || causalId.isEmpty() || amount <= 0) {
+			return;
+		}
+		Session session = SESSIONS.get(player.getUuid());
+		if (session == null || !player.getUuid().equals(session.caster)) {
+			return;
+		}
+		MemorySegment.StoredObject object = findObject(session, causalId);
+		if (object == null) {
+			return;
+		}
+		ItemStack template = memoryStack(object);
+		int cap = recordedCount(object);
+		if (cap <= 0) {
+			if (!template.isEmpty()) {
+				removeKindFromPlayer(player, itemKind(template), amount);
+			}
+			return;
+		}
+		int already = session.takeOrders.getOrDefault(causalId, 0);
+		int take = Math.min(amount, Math.max(0, cap - already));
+		if (take > 0) {
+			session.takeOrders.merge(causalId, take, Integer::sum);
+		}
+		if (take < amount && !template.isEmpty()) {
+			// 超过记录数量的复制品不能留在背包里变真品。
+			removeKindFromPlayer(player, itemKind(template), amount - take);
+		}
+	}
+
+	private static void spawnMemoryItem(Session session, ServerPlayerEntity caster,
+			MemoryShell shell, MemorySegment.StoredObject object) {
+		// F04：missing 对象不铺地面掉落物。
+		if (object.missing) {
+			return;
+		}
+		if (object.removedAt > 0 && session.elapsedTicks >= object.removedAt) {
+			// 目标已经捡走了，记忆里不该再出现这件东西。
+			return;
+		}
+		ItemStack stack = memoryStack(object);
+		if (stack.isEmpty()) {
+			return;
+		}
+		int at = Math.max(0, object.countAt(session.elapsedTicks));
+		if (at <= 0) {
+			return;
+		}
+		stack.setCount(Math.min(at, stack.getMaxCount()));
+		ServerWorld world = session.memoryWorld;
+		int baseY = (int) Math.floor(shell.baseY() + object.y);
+		baseY = Math.max(world.getBottomY() + 1, Math.min(world.getTopY() - 4, baseY));
+		BlockPos base = new BlockPos(
+				(int) Math.floor(shell.originX() + object.x), baseY,
+				(int) Math.floor(shell.originZ() + object.z));
+		BlockPos spot = freeSpot(world, base);
+		if (spot == null) {
+			return;
+		}
+		MemoryItemEntity entity = new MemoryItemEntity(world, spot.getX() + 0.5, spot.getY() + 0.2,
+				spot.getZ() + 0.5, stack);
+		entity.setCausalId(object.causalId);
+		entity.setOwner(caster.getUuid());
+		entity.setToDefaultPickupDelay();
+		entity.setNeverDespawn();
+		world.spawnEntity(entity);
+		session.drops.add(entity.getUuid());
+		if ("ground".equals(object.source)) {
+			session.groundCopies.put(object.causalId, entity.getUuid());
+		}
+	}
+
+	private static void spawnMemoryContainers(Session session, ServerPlayerEntity caster,
+			MemoryShell shell, List<MemorySegment.StoredObject> group) {
+		if (group == null || group.isEmpty()) {
+			return;
+		}
+		// F04/F12：missing 对象不铺、不补位；整组都 missing 直接返回。
+		List<MemorySegment.StoredObject> live = new ArrayList<>();
+		for (MemorySegment.StoredObject object : group) {
+			if (object != null && !object.missing) {
+				live.add(object);
+			}
+		}
+		if (live.isEmpty()) {
+			return;
+		}
+		group = live;
+		ServerWorld world = session.memoryWorld;
+		MemorySegment.StoredObject first = group.get(0);
+		int baseX = (int) Math.floor(shell.originX() + first.x);
+		int baseY = (int) Math.floor(shell.baseY() + first.y);
+		int baseZ = (int) Math.floor(shell.originZ() + first.z);
+		// 先把锚点区块及四邻区块的三维快照铺出来：双箱可能跨区块边界，另一半在相邻 chunk。
+		shell.buildAt(baseX, baseZ);
+		shell.buildAt(baseX + 1, baseZ);
+		shell.buildAt(baseX - 1, baseZ);
+		shell.buildAt(baseX, baseZ + 1);
+		shell.buildAt(baseX, baseZ - 1);
+		BlockPos anchor = new BlockPos(baseX, baseY, baseZ);
+		// 54 槽合并记录（新链）：整组 >27 或出现 sourceSlot>=27；旧版每半箱一条（≤27、槽位 0..26）。
+		boolean combined = group.size() > 27;
+		for (MemorySegment.StoredObject object : group) {
+			if (object.sourceSlot >= 27) {
+				combined = true;
+				break;
+			}
+		}
+		// 严格原位：只认快照里已经还原的容器方块；允许上下一格的取整误差（旧数据 y 为浮点）。
+		ReplayChest chest = resolveReplayChest(world, anchor, combined);
+		if (chest == null) {
+			chest = resolveReplayChest(world, anchor.up(), combined);
+		}
+		if (chest == null) {
+			chest = resolveReplayChest(world, anchor.down(), combined);
+		}
+		if (chest == null || (combined && !chest.doubleChest)) {
+			// F12：原箱（或双箱配对半箱）在快照里缺失时，整批标记 missing 并跳过。
+			// 不造箱、不找空位、不清方块、不在出生点补位、不按 27 把双箱拆单。
+			String reason = combined ? "container-pair-absent-in-snapshot" : "container-absent-in-snapshot";
+			for (MemorySegment.StoredObject object : group) {
+				MemoryVolume.markMissing(object, reason);
+			}
+			return;
+		}
+		createMemoryContainer(session, world, chest, group, combined);
+	}
+
+	/** 原位解析出的回放容器：双箱为 54 槽 DoubleInventory（较小半箱在前），单箱为自身 BE。 */
+	private static final class ReplayChest {
+		final Inventory inventory;
+		final Inventory firstHalf;
+		final Inventory secondHalf;
+		final BlockPos first;
+		final BlockPos second;
+		final boolean doubleChest;
+
+		ReplayChest(Inventory inventory, Inventory firstHalf, Inventory secondHalf,
+				BlockPos first, BlockPos second, boolean doubleChest) {
+			this.inventory = inventory;
+			this.firstHalf = firstHalf;
+			this.secondHalf = secondHalf;
+			this.first = first;
+			this.second = second;
+			this.doubleChest = doubleChest;
+		}
+	}
+
+	/**
+	 * F12：严格原位解析回放容器，不造箱、不清块、不补位。
+	 *
+	 * <p>{@code mergeDouble=true}（新链 54 槽合并记录）时识别双箱并按「坐标较小半箱在前」
+	 * 构造 {@link DoubleInventory}，与 A 组 ContainerBook.resolveContainerView 的合并口径完全一致；
+	 * 配对半箱缺失返回 null，由上层 markMissing，不降级硬塞 27 槽。
+	 * {@code mergeDouble=false}（旧版每半箱一条/单箱）时只返回锚点方块实体自身的 27 槽，
+	 * 避免把较大半箱的 sourceSlot 0..26 错映射到合并视图的前半。
+	 */
+	private static ReplayChest resolveReplayChest(ServerWorld world, BlockPos anchor, boolean mergeDouble) {
+		BlockEntity be = world.getBlockEntity(anchor);
+		if (!(be instanceof Inventory own)) {
+			return null;
+		}
+		if (!mergeDouble) {
+			return new ReplayChest(own, own, null, anchor.toImmutable(), null, false);
+		}
+		BlockState state = world.getBlockState(anchor);
+		if (state.getBlock() instanceof ChestBlock
+				&& state.contains(ChestBlock.CHEST_TYPE)
+				&& state.get(ChestBlock.CHEST_TYPE) != ChestType.SINGLE) {
+			try {
+				// ChestBlock.getFacing 对 LEFT/RIGHT 返回指向配对半箱的方向（与 A 组同口径）。
+				BlockPos otherPos = anchor.offset(ChestBlock.getFacing(state));
+				BlockState otherState = world.getBlockState(otherPos);
+				BlockEntity otherBe = world.getBlockEntity(otherPos);
+				if (otherBe instanceof ChestBlockEntity
+						&& otherBe instanceof Inventory other
+						&& otherState.getBlock() instanceof ChestBlock
+						&& otherState.contains(ChestBlock.CHEST_TYPE)
+						&& otherState.get(ChestBlock.CHEST_TYPE) == state.get(ChestBlock.CHEST_TYPE).getOpposite()) {
+					BlockPos firstPos = anchor;
+					BlockPos secondPos = otherPos;
+					Inventory first = own;
+					Inventory second = other;
+					if (compareBlockPos(otherPos, anchor) < 0) {
+						firstPos = otherPos;
+						secondPos = anchor;
+						first = other;
+						second = own;
+					}
+					return new ReplayChest(new DoubleInventory(first, second), first, second,
+							firstPos.toImmutable(), secondPos.toImmutable(), true);
+				}
+			} catch (RuntimeException ignored) {
+				// 双箱识别失败落到下面的 null（合并记录不允许静默降级）。
+			}
+			return null;
+		}
+		// 合并记录但锚点本身不是双箱（防御性：理论上不会发生），交上层按 missing 处理。
+		return null;
+	}
+
+	/** 字典序比较两个方块坐标；双箱两半只在一个水平轴上不同，较小者即规范第一半。 */
+	private static int compareBlockPos(BlockPos a, BlockPos b) {
+		int byX = Integer.compare(a.getX(), b.getX());
+		if (byX != 0) {
+			return byX;
+		}
+		int byY = Integer.compare(a.getY(), b.getY());
+		if (byY != 0) {
+			return byY;
+		}
+		return Integer.compare(a.getZ(), b.getZ());
+	}
+
+	/**
+	 * 回放容器：把“施术者拿走的”“目标现实中拿走的”分开。
+	 *
+	 * <p>玩家打开箱子拿走东西时，vanilla 会直接改 BlockEntity 的 Inventory；
+	 * 这里每 tick 对比一次槽位数量，减少的部分记成施术者的拿取订单，
+	 * 目标在现实里拿走的部分则由 {@link MemorySegment.StoredObject#remaining} 反映。
+	 */
+	private static void tickMemoryContainers(Session session, ServerPlayerEntity caster) {
+		if (session.memoryContainers.isEmpty()) {
+			return;
+		}
+		// 双箱在 map 里登记两个坐标、指向同一 view，按 view 去重，避免同一箱每 tick 处理两遍。
+		for (MemoryContainerView view : new ArrayList<>(new HashSet<>(session.memoryContainers.values()))) {
+			Inventory inventory = refreshViewInventory(session, view);
+			if (inventory == null) {
+				continue;
+			}
+			view.inventory = inventory;
+			for (ViewSlot slot : view.slots.values()) {
+				// 双箱退化为单箱时，第二半槽位可能越界，直接跳过，不崩。
+				if (slot.slot < 0 || slot.slot >= inventory.size()) {
+					continue;
+				}
+				ItemStack template = memoryStack(slot.object);
+				if (template.isEmpty()) {
+					continue;
+				}
+				String kind = itemKind(template);
+				ItemStack actual = inventory.getStack(slot.slot);
+				boolean sameKind = !actual.isEmpty() && itemKind(actual).equals(kind);
+				int actualCount = sameKind ? actual.getCount() : 0;
+				if (!actual.isEmpty() && !sameKind) {
+					// 施术者把别的东西塞进了记忆容器：不是记忆复制品的，
+					// 退出时原样还他；记忆复制品则直接丢掉，不能当战利品带出去。
+					if (!CausalLedger.isMemoryCopy(actual)) {
+						session.pendingGrants.add(actual.copy());
+					}
+					inventory.setStack(slot.slot, ItemStack.EMPTY);
+					// 这不是“拿走记忆物品”，不要把 display 的差额记成拿取。
+					actualCount = slot.display;
+				}
+				if (actualCount < slot.display) {
+					int moved = slot.display - actualCount;
+					int cap = Math.max(0, slot.object.countAt(session.elapsedTicks) - slot.taken);
+					moved = Math.min(moved, cap);
+					if (moved > 0) {
+						// N2：下单前占用该物理槽位；被其他会话占用则拒绝这一笔（不增 taken、不下单），
+						// 下方回填逻辑会把格子补回，相当于把这次拿走弹回。
+						BlockPos phys = physicalSlotPos(view, slot.slot);
+						int physSlot = physicalSlotIndex(view, slot.slot);
+						if (!tryOccupySlot(session, phys, physSlot)) {
+							warnSlotBusy(session, caster, phys, physSlot);
+							moved = 0;
+						} else {
+							slot.taken += moved;
+							addTakeOrder(session, slot.object.causalId, moved);
+						}
+					}
+				} else if (actualCount > slot.display) {
+					int returned = Math.min(actualCount - slot.display, slot.taken);
+					slot.taken -= returned;
+					if (returned > 0) {
+						removeTakeOrder(session, slot.object.causalId, returned);
+					}
+					int foreign = actualCount - slot.display - returned;
+					if (foreign > 0) {
+						ItemStack extra = template.copy();
+						extra.setCount(Math.min(foreign, extra.getMaxCount()));
+						session.pendingGrants.add(extra);
+					}
+				}
+				int desired = Math.max(0, slot.object.countAt(session.elapsedTicks) - slot.taken);
+				desired = Math.min(desired, template.getMaxCount());
+				if (actualCount != desired || actual.isEmpty() != (desired == 0)) {
+					ItemStack shown = template.copy();
+					shown.setCount(Math.min(desired, shown.getMaxCount()));
+					inventory.setStack(slot.slot, desired <= 0 ? ItemStack.EMPTY : shown);
+				}
+				slot.display = desired;
+			}
+		}
+	}
+
+	/** 每 tick 重新解析视图库存：双箱重建 54 槽 DoubleInventory，单箱取锚点方块实体。 */
+	private static Inventory refreshViewInventory(Session session, MemoryContainerView view) {
+		if (view.combined) {
+			ReplayChest chest = resolveReplayChest(session.memoryWorld, view.pos, true);
+			if (chest != null && chest.doubleChest) {
+				view.firstHalf = chest.firstHalf;
+				view.secondHalf = chest.secondHalf;
+				return chest.inventory;
+			}
+			// 配对半箱在运行中丢失（被拆/异常）：退回锚点半箱，越界槽位由调用方跳过。
+			if (session.memoryWorld.getBlockEntity(view.pos) instanceof Inventory own) {
+				view.firstHalf = own;
+				view.secondHalf = null;
+				view.combined = false;
+				return own;
+			}
+			return null;
+		}
+		return session.memoryWorld.getBlockEntity(view.pos) instanceof Inventory own ? own : null;
+	}
+
+	/**
+	 * F13：每 tick 检测记忆容器界面的打开/关闭。
+	 *
+	 * <p>Fabric 0.92.6 没有服务端关屏事件，唯一钩子在 A 组
+	 * ServerPlayerCloseScreenMixin→ContainerBook.onScreenClosed（且未做三校验），
+	 * 因此 B 侧用 END_SERVER_TICK 轮询 currentScreenHandler 切换兜底。
+	 * 关屏时必须 handler/世界/坐标三要素一致才认并 releaseSession；不一致只 WARN，
+	 * 最终由 finish/discard/断线的 releaseSession 兜底。
+	 */
+	private static void tickContainerScreen(Session session, ServerPlayerEntity caster) {
+		MemoryContainerView open = findOpenContainerView(session, caster);
+		if (session.openView != null && open != session.openView) {
+			handleMemoryContainerClosed(session, caster, session.openView);
+		}
+		if (open != null && session.sessionId != null && !session.sessionId.isEmpty()) {
+			// A 的开箱回调新建 OPEN_CONTAINERS 时 sessionId 还是空串（enter 时该条目尚不存在，
+			// bindOpenSession 会空转）；这里在检测到记忆容器确实打开后补绑，保证断线时
+			// clearOpenContainer 能拿回本会话 id。finish/discard 另有 session.sessionId 兜底。
+			ContainerBook.bindOpenSession(caster.getUuid(), session.sessionId);
+		}
+		session.openView = open;
+	}
+
+	/** 找到玩家当前界面里正在操作的记忆容器视图；没开记忆容器返回 null。 */
+	private static MemoryContainerView findOpenContainerView(Session session, ServerPlayerEntity caster) {
+		if (caster == null || caster.currentScreenHandler == null) {
+			return null;
+		}
+		ScreenHandler handler = caster.currentScreenHandler;
+		for (MemoryContainerView view : new ArrayList<>(new HashSet<>(session.memoryContainers.values()))) {
+			if (handlerMatchesView(handler, view)) {
+				return view;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * 界面 handler 的槽位库存是否就是该视图。
+	 * 单箱：Slot.inventory 与视图 BE 同一对象；双箱：vanilla 打开时新建的 DoubleInventory
+	 * 包裹同样的两个半箱 BE，用 {@link DoubleInventory#isPart(Inventory)} 判定。
+	 */
+	private static boolean handlerMatchesView(ScreenHandler handler, MemoryContainerView view) {
+		if (handler == null || view == null) {
+			return false;
+		}
+		for (Slot slot : handler.slots) {
+			Inventory inv = slot.inventory;
+			if (inv == null) {
+				continue;
+			}
+			if (inv == view.inventory || inv == view.firstHalf || inv == view.secondHalf) {
+				return true;
+			}
+			if (inv instanceof DoubleInventory doubleInventory) {
+				if (view.firstHalf != null && doubleInventory.isPart(view.firstHalf)) {
+					return true;
+				}
+				if (view.secondHalf != null && doubleInventory.isPart(view.secondHalf)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * F13 关屏三校验：① currentScreenHandler 已回到玩家自身背包；② 玩家仍在本会话记忆世界；
+	 * ③ 视图坐标仍登记且对应方块实体还是 Inventory（双箱两半都在）。三者一致才释放占用。
+	 */
+	private static void handleMemoryContainerClosed(Session session, ServerPlayerEntity caster,
+			MemoryContainerView view) {
+		boolean handlerOk = caster.currentScreenHandler == caster.playerScreenHandler;
+		boolean worldOk = caster.getServerWorld() == session.memoryWorld;
+		boolean posOk = false;
+		if (view != null && view.pos != null) {
+			posOk = session.memoryWorld.getBlockEntity(view.pos) instanceof Inventory;
+			if (posOk && view.combined && view.positions.size() >= 2) {
+				posOk = session.memoryWorld.getBlockEntity(view.positions.get(1)) instanceof Inventory;
+			}
+		}
+		if (handlerOk && worldOk && posOk) {
+			// 正常关屏：释放本会话占用的全部物理槽位（N2）。
+			if (session.sessionId != null && !session.sessionId.isEmpty()) {
+				ContainerBook.releaseSession(session.sessionId);
+			}
+		} else {
+			// 错位关屏（切维度/界面异常/方块已被拆）：不在这里释放，避免误放；
+			// finish/discard/断线的 releaseSession 会兜底。
+			ExistenceOrNothingness.LOGGER.warn("[记忆] 关屏三校验未通过，暂不释放占用：handler={} world={} pos={}",
+					handlerOk, worldOk, posOk);
+		}
+	}
+
+	private static void addTakeOrder(Session session, String causalId, int amount) {
+		if (session == null || causalId == null || causalId.isEmpty() || amount <= 0) {
+			return;
+		}
+		if (session.target != null && session.target.equals(session.caster)) {
+			// 进自己的记忆只是回看，不能从自己现实里扣东西。
+			return;
+		}
+		MemorySegment.StoredObject object = findObject(session, causalId);
+		int cap = object == null ? amount : recordedCount(object);
+		int already = session.takeOrders.getOrDefault(causalId, 0);
+		int take = Math.min(amount, Math.max(0, cap - already));
+		if (take > 0) {
+			session.takeOrders.merge(causalId, take, Integer::sum);
+		}
+	}
+
+	private static void removeTakeOrder(Session session, String causalId, int amount) {
+		if (session == null || causalId == null || amount <= 0) {
+			return;
+		}
+		int already = session.takeOrders.getOrDefault(causalId, 0);
+		int left = Math.max(0, already - amount);
+		if (left <= 0) {
+			session.takeOrders.remove(causalId);
+		} else {
+			session.takeOrders.put(causalId, left);
+		}
+	}
+
+	private static void tickGroundRemovals(Session session) {
+		if (session.groundCopies.isEmpty()) {
+			return;
+		}
+		for (MemorySegment.StoredObject object : session.objects) {
+			if (!"ground".equals(object.source)) {
+				continue;
+			}
+			UUID id = session.groundCopies.get(object.causalId);
+			if (id == null) {
+				continue;
+			}
+			Entity entity = session.memoryWorld.getEntity(id);
+			if (entity instanceof ItemEntity item) {
+				int takenByCaster = session.takeOrders.getOrDefault(object.causalId, 0);
+				int remaining = Math.max(0, object.countAt(session.elapsedTicks) - takenByCaster);
+				if (remaining <= 0) {
+					item.discard();
+					session.groundCopies.remove(object.causalId);
+				} else {
+					// 目标现实中只拿走一部分时，记忆里的这一叠跟着缩小，不能整叠消失。
+					ItemStack stack = item.getStack();
+					stack.setCount(Math.min(remaining, stack.getMaxCount()));
+					item.setStack(stack);
+				}
+			} else {
+				session.groundCopies.remove(object.causalId);
+			}
+		}
+	}
+
+	private static ItemStack memoryStack(MemorySegment.StoredObject object) {
+		ItemStack stack = parse(object.itemSnbt);
+		if (stack.isEmpty()) {
+			return ItemStack.EMPTY;
+		}
+		// 不再往记忆复制品上写唯一 id；只写一个固定布尔标记。
+		// 同一叠东西仍然能叠，退出/掉线/崩溃时也能统一认出并清掉。
+		NbtCompound nbt = stack.getNbt() == null ? new NbtCompound() : stack.getNbt();
+		nbt.remove(CausalLedger.MEMORY_TAG);
+		nbt.remove(CausalLedger.MEMORY_REF);
+		nbt.remove(CausalLedger.LEGACY_CAUSAL_KEY);
+		nbt.putBoolean(CausalLedger.MEMORY_COPY, true);
+		stack.setNbt(nbt);
+		return stack;
+	}
+
+	// F12：旧的 findContainerSpot（附近找空位/清块补位/无条件 return 坐标）、clampY、
+	// isSceneContainer 已整体删除。回放容器严格原位解析（见 resolveReplayChest），
+	// 原箱缺失只 markMissing 并跳过，绝不造箱、不清方块、不在出生点补位。
+
+	private static boolean createMemoryContainer(Session session, ServerWorld world,
+			ReplayChest chest, List<MemorySegment.StoredObject> group, boolean combined) {
+		Inventory inventory = chest.inventory;
+		if (inventory == null) {
+			return false;
+		}
+		// F12：不再 setBlockState、不强制 CHEST_TYPE=SINGLE；方块状态由三维快照原样还原（含 LEFT/RIGHT）。
+		// 自定义名打在物理方块实体上，双箱两半都打。
+		if (world.getBlockEntity(chest.first)
+				instanceof net.minecraft.block.entity.LootableContainerBlockEntity lootable) {
+			lootable.setCustomName(Text.literal("记忆容器"));
+		}
+		if (chest.second != null && world.getBlockEntity(chest.second)
+				instanceof net.minecraft.block.entity.LootableContainerBlockEntity lootable) {
+			lootable.setCustomName(Text.literal("记忆容器"));
+		}
+		MemoryContainerView view = new MemoryContainerView();
+		view.pos = chest.first.toImmutable();
+		view.positions.add(chest.first.toImmutable());
+		if (chest.second != null) {
+			view.positions.add(chest.second.toImmutable());
+		}
+		view.inventory = inventory;
+		view.firstHalf = chest.firstHalf;
+		view.secondHalf = chest.secondHalf;
+		view.combined = combined && chest.doubleChest;
+		for (int i = 0; i < group.size(); i++) {
+			MemorySegment.StoredObject object = group.get(i);
+			ItemStack stack = memoryStack(object);
+			if (stack.isEmpty()) {
+				continue;
+			}
+			int slotIndex = object.sourceSlot >= 0 ? object.sourceSlot : i;
+			if (slotIndex >= inventory.size() || view.slots.containsKey(slotIndex)) {
+				slotIndex = firstFreeSlot(view, inventory.size());
+			}
+			if (slotIndex < 0) {
+				break;
+			}
+			int count = Math.max(0, Math.min(stack.getMaxCount(), object.countAt(0)));
+			stack.setCount(count);
+			if (count > 0) {
+				inventory.setStack(slotIndex, stack);
+			}
+			ViewSlot slot = new ViewSlot();
+			slot.slot = slotIndex;
+			slot.object = object;
+			slot.display = count;
+			view.slots.put(slotIndex, slot);
+		}
+		inventory.markDirty();
+		// 双箱在左右两半坐标上都登记同一个视图；拆箱/关屏按 positions 整体处理。
+		for (BlockPos registered : view.positions) {
+			session.memoryContainers.put(registered.toImmutable(), view);
+		}
+		return true;
+	}
+
+	private static int firstFreeSlot(MemoryContainerView view, int size) {
+		for (int i = 0; i < size; i++) {
+			if (!view.slots.containsKey(i)) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	// F12：memoryContainerState（把原箱强制换成默认箱并强制 CHEST_TYPE=SINGLE）已删除。
+	// 回放容器直接使用三维快照还原出的原 BlockState（含双箱 LEFT/RIGHT），不再改写方块。
+
+	/** 给这一段里每个有轨迹的参与者生成影子；玩家走 MemoryEcho，生物走冻结实体。 */
+	private static void spawnEchoes(Session session, ServerWorld world, MemoryShell shell) {
+		int spawned = 0;
+		int mobSpawned = 0;
+		for (MemorySegment.Track track : session.segment.tracks) {
+			if (track.frames.isEmpty()) {
+				continue;
+			}
+			if (track.kind == 1) {
+				if (mobSpawned >= MAX_MOB_ECHOES) {
+					continue;
+				}
+				if (spawnMobEcho(session, world, shell, track)) {
+					mobSpawned++;
+				}
+				continue;
+			}
+			if (spawned >= MAX_ECHOES) {
+				continue;
+			}
+			MemoryEchoEntity echo = ModEntities.MEMORY_ECHO.create(world);
+			if (echo == null) {
+				continue;
+			}
+			echo.bind(session.segment, track, shell.originX(), shell.baseY(), shell.originZ());
+			echo.setCustomNameVisible(true);
+			world.spawnEntity(echo);
+			session.echoes.add(echo.getUuid());
+			spawned++;
+		}
+	}
+
+	private static boolean spawnMobEcho(Session session, ServerWorld world,
+			MemoryShell shell, MemorySegment.Track track) {
+		if (track.entityType.isEmpty()) {
+			return false;
+		}
+		EntityType<?> type;
+		try {
+			type = Registries.ENTITY_TYPE.get(new Identifier(track.entityType));
+		} catch (RuntimeException ignored) {
+			return false;
+		}
+		if (type == null) {
+			return false;
+		}
+		Entity entity = type.create(world);
+		if (entity == null) {
+			return false;
+		}
+		// 先把 NBT 里会冲突的 UUID/坐标/运动清掉，再读装备、品种、颜色等外观数据。
+		if (!track.entitySnbt.isEmpty()) {
+			try {
+				NbtCompound nbt = StringNbtReader.parse(track.entitySnbt);
+				nbt.remove("UUID");
+				nbt.remove("Pos");
+				nbt.remove("Motion");
+				nbt.remove("Rotation");
+				nbt.remove("Passengers");
+				nbt.remove("Leash");
+				nbt.remove("FallDistance");
+				nbt.remove("PortalCooldown");
+				nbt.remove("Fuse");
+				entity.readNbt(nbt);
+			} catch (Exception ignored) {
+				// 坏 NBT 就保留默认外观，至少轨迹还在
+			}
+		}
+		entity.setNoGravity(true);
+		entity.setInvulnerable(true);
+		entity.setSilent(true);
+		entity.setCustomNameVisible(false);
+		entity.noClip = true;
+		if (entity instanceof MobEntity mob) {
+			mob.setPersistent();
+			mob.setAiDisabled(true);
+			mob.setTarget(null);
+			mob.setCanPickUpLoot(false);
+		}
+		if (entity instanceof GhostEntity ghost) {
+			// 鬼的 tick 里带鬼域和攻击逻辑，回放时全部关掉，只留模型。
+			ghost.setGhostBehaviorsEnabled(false);
+			ghost.setMovementDisabled(true);
+			ghost.setKillingRulesEnabled(false);
+			ghost.disableGhostDomain();
+			ghost.setAttackTarget(null);
+			ghost.setChaseTarget(null);
+			ghost.setVisible(true);
+		}
+		MemorySegment.Frame first = track.frames.get(0);
+		entity.refreshPositionAndAngles(
+				shell.originX() + first.x,
+				shell.baseY() + first.y,
+				shell.originZ() + first.z,
+				first.yaw, first.pitch);
+		entity.setVelocity(Vec3d.ZERO);
+		world.spawnEntity(entity);
+		session.echoes.add(entity.getUuid());
+		MobEcho echo = new MobEcho();
+		echo.id = entity.getUuid();
+		echo.track = track;
+		echo.originX = shell.originX();
+		echo.originY = shell.baseY();
+		echo.originZ = shell.originZ();
+		// F14/N6：记录这段轨迹最后一帧的段内 tick，播完即冻结在末帧。
+		echo.endTick = track.frames.get(track.frames.size() - 1).t;
+		session.mobEchoes.add(echo);
+		return true;
+	}
+
+	private static void tickMobEchoes(Session session) {
+		if (session.mobEchoes.isEmpty()) {
+			return;
+		}
+		for (MobEcho echo : new ArrayList<>(session.mobEchoes)) {
+			Entity entity = session.memoryWorld.getEntity(echo.id);
+			if (!(entity instanceof LivingEntity living) || entity.isRemoved()) {
+				session.mobEchoes.remove(echo);
+				continue;
+			}
+			// F14/N6：影子只播一遍，到达末帧后冻结在最后一帧，不再按 SEGMENT_TICKS 循环重播。
+			int t = Math.min(echo.age, Math.max(0, echo.endTick));
+			MemorySegment.Frame from = echo.frameAt(t);
+			MemorySegment.Frame to = echo.nextFrame();
+			float alpha = 0.0f;
+			if (to != from) {
+				int span = to.t - from.t;
+				alpha = span <= 0 ? 0.0f : MathHelper.clamp((t - from.t) / (float) span, 0.0f, 1.0f);
+			}
+			double x = echo.originX + MathHelper.lerp(alpha, from.x, to.x);
+			double y = echo.originY + MathHelper.lerp(alpha, from.y, to.y);
+			double z = echo.originZ + MathHelper.lerp(alpha, from.z, to.z);
+			float yaw = from.yaw + MathHelper.wrapDegrees(to.yaw - from.yaw) * alpha;
+			float pitch = MathHelper.lerp(alpha, from.pitch, to.pitch);
+			living.setPosition(x, y, z);
+			living.setYaw(yaw);
+			living.setBodyYaw(yaw);
+			living.setHeadYaw(yaw);
+			living.setPitch(pitch);
+			living.setVelocity(Vec3d.ZERO);
+			echo.age++;
+		}
+	}
+
+	private static void discardEchoes(Session session) {
+		for (UUID id : session.echoes) {
+			Entity entity = session.memoryWorld.getEntity(id);
+			if (entity != null) {
+				entity.discard();
+			}
+		}
+		session.echoes.clear();
+		session.mobEchoes.clear();
+	}
+
+	/** 一个箱子里几十格东西会落在同一点，横向铺开 5×5，再往上找空位。 */
+	private static BlockPos freeSpot(ServerWorld world, BlockPos base) {
+		for (int attempt = 0; attempt < 25; attempt++) {
+			int dx = (attempt % 5) - 2;
+			int dz = (attempt / 5) - 2;
+			BlockPos.Mutable pos = new BlockPos.Mutable(base.getX() + dx, base.getY(), base.getZ() + dz);
+			for (int up = 0; up < 4; up++) {
+				if (world.isAir(pos)) {
+					return pos.toImmutable();
+				}
+				pos.move(0, 1, 0);
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * 右键目标影子：按记录顺序夺走一个鬼槽。
+	 * 鬼槽物件不生成地面掉落物，拿取只记订单，退出时再从目标鬼槽剥离。
+	 */
+	private static boolean takeGhostSlot(ServerPlayerEntity caster, MemoryEchoEntity echo) {
+		Session session = SESSIONS.get(caster.getUuid());
+		if (session == null || echo == null || echo.getTargetUuid() == null
+				|| !echo.getTargetUuid().equals(session.target)) {
+			return false;
+		}
+		for (MemorySegment.StoredObject object : session.objects) {
+			if (!"ghost_slot".equals(object.source) || !object.owns(session.target)
+					|| session.ghostClaimed.contains(object.causalId)) {
+				continue;
+			}
+			ItemStack template = memoryStack(object);
+			if (template.isEmpty()) {
+				continue;
+			}
+			session.ghostClaimed.add(object.causalId);
+			addTakeOrder(session, object.causalId, 1);
+			String name = template.getName().getString();
+			caster.sendMessage(Text.literal("§d夺取鬼槽：§f" + name), true);
+			return true;
+		}
+		caster.sendMessage(Text.literal("§7这个影子的鬼槽里没有可夺的东西"), true);
+		return false;
+	}
+
+	/** 一单拿取换算后的结果：材料单可能被换成成品单。 */
+	private static final class CraftedOrder {
+		/** 结算目标批次：有合成链时为成品对象，否则为原批次（可能为 null：成品不在段内）。 */
+		final MemorySegment.StoredObject object;
+		/** 折算后的成品件数（无链时即手持副本数）。 */
+		final int qty;
+		/** 施术者实际持有的副本种类（通常是材料种类）。 */
+		final String heldKind;
+		/** 施术者手里该种类的记忆副本数。 */
+		final int heldQty;
+		/** 是否走了合成换算链（新链 craftLinks 或旧链 craftedInto）。 */
+		final boolean craftChain;
+		/** 成品 causalId（craft: 单据 id）；无链时为原批次 causalId。 */
+		final String productCausalId;
+
+		CraftedOrder(MemorySegment.StoredObject object, int qty, String heldKind, int heldQty,
+				boolean craftChain, String productCausalId) {
+			this.object = object;
+			this.qty = qty;
+			this.heldKind = heldKind;
+			this.heldQty = heldQty;
+			this.craftChain = craftChain;
+			this.productCausalId = productCausalId;
+		}
+	}
+
+	/** craftLinks 命中结果：成品单据 id + 该材料单次消耗量。 */
+	private static final class CraftLinkHit {
+		final String productCausalId;
+		final int materialAmount;
+
+		CraftLinkHit(String productCausalId, int materialAmount) {
+			this.productCausalId = productCausalId;
+			this.materialAmount = materialAmount;
+		}
+	}
+
+	/**
+	 * N10：解析一单拿取的合成换算。
+	 *
+	 * <p>优先走新链 {@link MemorySegment.StoredObject#craftLinks}（CraftLink.productCausalId +
+	 * PartRef），比例取 {@link CausalLedger#craft(String)} 的 Craft.amount（一次产出成品数）
+	 * 与命中材料 Part.amount（一次消耗材料数）；旧段没有 craftLinks 时退回 craftedInto 单链。
+	 *
+	 * <p>关键：施术者手里拿的是<b>材料副本</b>时，先按实际手持的记忆副本数计数，
+	 * 再按材料→成品比例折算成品件数去扣目标；成品副本 qty=0 不再整单跳过。
+	 */
+	private static CraftedOrder resolveCrafted(Session session, MemorySegment.StoredObject object,
+			int orderQty, ServerPlayerEntity caster) {
+		ItemStack heldTemplate = memoryStack(object);
+		String heldKind = heldTemplate.isEmpty() ? null : itemKind(heldTemplate);
+		int heldCopies = heldKind == null ? 0 : countMemoryCopiesByKind(caster, heldKind);
+		// 订单量与实际手持副本数取小：没拿在手里的不能凭空结算。
+		int baseQty = Math.max(0, Math.min(Math.max(0, orderQty), heldCopies));
+
+		// 1) 新链 craftLinks
+		CraftLinkHit hit = findCraftLink(object);
+		if (hit != null) {
+			CausalLedger.Craft craft = CausalLedger.craft(hit.productCausalId);
+			MemorySegment.StoredObject product = findObject(session, hit.productCausalId);
+			int productAmount = craft != null && craft.amount > 0 ? craft.amount : 1;
+			int materialPerProduct = hit.materialAmount > 0 ? hit.materialAmount : 1;
+			// 材料件数 → 成品件数（向上取整，保证扣够；目标侧 removeCraftAmount 会按单据回扣材料）。
+			int productQty = baseQty <= 0 ? 0
+					: Math.max(1, (int) Math.ceil(baseQty * (double) productAmount / materialPerProduct));
+			return new CraftedOrder(product, productQty, heldKind, baseQty, true,
+					hit.productCausalId);
+		}
+
+		// 2) 旧链 craftedInto 单链（保持 1.19.63 行为，最多 8 跳，防止坏数据死循环）
+		int qty = baseQty;
+		int hops = 0;
+		MemorySegment.StoredObject current = object;
+		boolean chained = false;
+		while (current != null && current.craftedInto != null && !current.craftedInto.isEmpty()
+				&& hops++ < 8) {
+			MemorySegment.StoredObject next = findObject(session, current.craftedInto);
+			if (next == null) {
+				break;
+			}
+			chained = true;
+			int from = Math.max(1, recordedCount(current));
+			int to = Math.max(1, recordedCount(next));
+			qty = Math.max(1, (int) Math.ceil(qty * (double) to / from));
+			current = next;
+		}
+		// 兼容 1.19.63：旧链折算后的成品件数不超过成品批次自身记录数量，避免超扣。
+		if (current != null) {
+			qty = Math.min(qty, Math.max(1, recordedCount(current)));
+		}
+		return new CraftedOrder(current, qty, heldKind, baseQty, chained,
+				current == null ? null : current.causalId);
+	}
+
+	/** 在 object.craftLinks 里找命中本材料的合成链，返回成品单据 id 与该材料单次消耗量。 */
+	private static CraftLinkHit findCraftLink(MemorySegment.StoredObject object) {
+		if (object == null || object.craftLinks == null || object.craftLinks.isEmpty()) {
+			return null;
+		}
+		String selfKind = null;
+		ItemStack selfTemplate = memoryStack(object);
+		if (!selfTemplate.isEmpty()) {
+			selfKind = itemKind(selfTemplate);
+		}
+		for (MemorySegment.CraftLink link : object.craftLinks) {
+			if (link == null || link.productCausalId == null || link.productCausalId.isEmpty()) {
+				continue;
+			}
+			CausalLedger.Craft craft = CausalLedger.craft(link.productCausalId);
+			for (MemorySegment.PartRef part : link.parts) {
+				if (part == null) {
+					continue;
+				}
+				boolean idMatch = object.causalId != null
+						&& object.causalId.equals(part.materialCausalId);
+				boolean kindMatch = selfKind != null && !selfKind.isEmpty()
+						&& part.materialKind != null && part.materialKind.equals(selfKind);
+				if (!idMatch && !kindMatch) {
+					continue;
+				}
+				int materialAmount = part.count > 0 ? part.count : 1;
+				// 比例以账本 Craft 单据里的权威消耗量为准（Craft.amount / Craft.parts[i].amount）。
+				if (craft != null) {
+					for (CausalLedger.Part cp : craft.parts) {
+						if (cp != null && cp.kind != null && cp.kind.equals(part.materialKind)
+								&& cp.amount > 0) {
+							materialAmount = cp.amount;
+							break;
+						}
+					}
+				}
+				return new CraftLinkHit(link.productCausalId, materialAmount);
+			}
+			// 没有任何 PartRef 命中本材料：不猜比例，继续看下一条链。
+		}
+		return null;
+	}
+
+	/** 只数带 MEMORY_COPY 标记的副本（含光标），用于 N10 手持材料副本结算；不数玩家原有同类。 */
+	private static int countMemoryCopiesByKind(ServerPlayerEntity player, String kind) {
+		if (player == null || kind == null || kind.isEmpty()) {
+			return 0;
+		}
+		int count = 0;
+		var inventory = player.getInventory();
+		for (int i = 0; i < inventory.size(); i++) {
+			ItemStack stack = inventory.getStack(i);
+			if (!stack.isEmpty() && CausalLedger.isMemoryCopy(stack) && itemKind(stack).equals(kind)) {
+				count += stack.getCount();
+			}
+		}
+		try {
+			ItemStack cursor = player.currentScreenHandler.getCursorStack();
+			if (cursor != null && !cursor.isEmpty() && CausalLedger.isMemoryCopy(cursor)
+					&& itemKind(cursor).equals(kind)) {
+				count += cursor.getCount();
+			}
+		} catch (Throwable ignored) {
+			// 界面还没建好
+		}
+		return count;
+	}
+
+	/**
+	 * 结算：逐条拿取订单追溯，不再比较进出背包的数量差。
+	 *
+	 * <p>施术者拿走多少，就按这个批次去目标现实里扣多少；扣到多少算多少。
+	 * 对不上现实的那部分，从施术者背包里按种类收回，不会留成真实物品。
+	 */
+	private static int[] settleItems(Session session, ServerPlayerEntity caster) {
+		int taken = 0;
+		int lost = 0;
+		for (Map.Entry<String, Integer> order : new LinkedHashMap<>(session.takeOrders).entrySet()) {
+			String causalId = order.getKey();
+			MemorySegment.StoredObject object = findObject(session, causalId);
+			if (object == null) {
+				lost += Math.max(0, order.getValue());
+				continue;
+			}
+			int orderQty = Math.min(Math.max(0, order.getValue()), recordedCount(object));
+			if (orderQty <= 0) {
+				continue;
+			}
+			// 鬼槽夺来的驾驭物不走普通数量结算：按鬼槽等级剥离并补发，逻辑保持 1.19.63。
+			if ("ghost_slot".equals(object.source)) {
+				ItemStack ghostTemplate = memoryStack(object);
+				if (ghostTemplate.isEmpty()) {
+					continue;
+				}
+				int level = CausalLedger.removeFromPresent(caster, session.target, causalId, ghostTemplate);
+				if (level >= 0) {
+					ItemStack grant = ghostTemplate.copy();
+					grant.setCount(1);
+					CausalLedger.stripMemoryCopy(grant);
+					if (level > 0) {
+						setStoredLevel(grant, level);
+					}
+					session.pendingGrants.add(grant);
+					taken++;
+				} else {
+					lost++;
+				}
+				continue;
+			}
+			// N10：优先 craftLinks 比例换算，空链回退 craftedInto；手持材料副本也能折算成品。
+			CraftedOrder crafted = resolveCrafted(session, object, orderQty, caster);
+			int qty = crafted.qty;
+			if (qty <= 0) {
+				// 手里没有对应记忆副本（已用掉/丢掉/被合成）：不扣目标，记 lost，避免残留。
+				lost += orderQty;
+				continue;
+			}
+			// 成品模板：优先成品批次；成品对象不在段内时用 Craft 单据的 itemId 重建一个 1 件模板。
+			ItemStack template = crafted.object == null ? ItemStack.EMPTY : memoryStack(crafted.object);
+			String deductCausalId = crafted.productCausalId != null && !crafted.productCausalId.isEmpty()
+					? crafted.productCausalId : causalId;
+			if (template.isEmpty() && crafted.craftChain) {
+				CausalLedger.Craft craft = CausalLedger.craft(deductCausalId);
+				if (craft != null && craft.itemId != null && !craft.itemId.isEmpty()) {
+					ItemStack rebuilt = new ItemStack(Registries.ITEM.get(new Identifier(craft.itemId)));
+					if (!rebuilt.isEmpty()) {
+						template = rebuilt;
+					}
+				}
+			}
+			if (template.isEmpty()) {
+				// 连模板都没有（坏数据）：按实际手持种类收回副本，避免带标物品残留。
+				if (crafted.heldKind != null) {
+					removeKindFromPlayer(caster, crafted.heldKind, crafted.heldQty);
+				}
+				lost += qty;
+				continue;
+			}
+			// 扣目标现实：craft 单据内部会先扣成品、再按比例回扣材料（A 组证据型回扣，不跨位置兜底）。
+			int removed = CausalLedger.removeAmountFromPresent(caster, session.target,
+					deductCausalId, template, qty);
+			if (crafted.craftChain && crafted.heldKind != null
+					&& !crafted.heldKind.equals(itemKind(template))) {
+				// 施术者手持的是材料副本：qty 是 heldQty 件材料折算后的成品件数，
+				// 故按 heldQty/qty 反推被目标覆盖的材料件数（新链比例来自 Craft 单据，
+				// 旧链来自 recordedCount 跳数比例，统一用折算结果反推，避免两套口径）。
+				int coveredMaterial = Math.min(crafted.heldQty,
+						(int) Math.floor((double) removed * crafted.heldQty / Math.max(1, crafted.qty)));
+				if (coveredMaterial > 0) {
+					acceptMemoryKind(session, caster, crafted.heldKind, coveredMaterial);
+					taken += coveredMaterial;
+				}
+				int leftover = crafted.heldQty - coveredMaterial;
+				if (leftover > 0) {
+					removeKindFromPlayer(caster, crafted.heldKind, leftover);
+					lost += leftover;
+				}
+			} else {
+				// 手持的就是成品副本（或无合成链）：按成品种类转换/收回，只动 MEMORY_COPY。
+				String kind = itemKind(template);
+				if (removed > 0) {
+					acceptMemoryKind(session, caster, kind, removed);
+					if (removed < qty) {
+						removeKindFromPlayer(caster, kind, qty - removed);
+						lost += qty - removed;
+					}
+					taken += removed;
+				} else {
+					removeKindFromPlayer(caster, kind, qty);
+					lost += qty;
+				}
+			}
+		}
+		session.takeOrders.clear();
+		return new int[]{taken, lost};
+	}
+
+	/** 掉线/中断：按拿取订单把记忆复制品从施术者背包收回，不碰目标现实。 */
+	private static void purgeSessionItems(Session session, ServerPlayerEntity caster) {
+		if (caster == null) {
+			return;
+		}
+		for (Map.Entry<String, Integer> order : session.takeOrders.entrySet()) {
+			MemorySegment.StoredObject object = findObject(session, order.getKey());
+			if (object == null || "ghost_slot".equals(object.source)) {
+				// 鬼槽夺来的东西退出时才补发；掉线时本来就不在背包里。
+				continue;
+			}
+			// N10：掉线不扣目标现实，只收回施术者背包/光标里的记忆复制品。
+			// 先按实际手持种类（材料）收回；若材料在记忆里被合成成成品，再补收成品种类。
+			CraftedOrder crafted = resolveCrafted(session, object, Math.max(0, order.getValue()), caster);
+			if (crafted.heldKind != null && crafted.heldQty > 0) {
+				removeKindFromPlayer(caster, crafted.heldKind, crafted.heldQty);
+			}
+			if (crafted.object != null) {
+				ItemStack template = memoryStack(crafted.object);
+				if (!template.isEmpty()) {
+					String productKind = itemKind(template);
+					if (crafted.heldKind == null || !productKind.equals(crafted.heldKind)) {
+						removeKindFromPlayer(caster, productKind, crafted.qty);
+					}
+				}
+			}
+		}
+		session.takeOrders.clear();
+		// N8：grantPending 统一由 finish/discard 在 purge 之前调用，这里不再补发，避免顺序颠倒。
+	}
+
+	/** 在记忆里拆箱销毁的东西：从目标现实里抹掉，不转给施术者。 */
+	private static int destroyItems(Session session, ServerPlayerEntity caster) {
+		if (session.destroyOrders.isEmpty()) {
+			return 0;
+		}
+		int destroyed = 0;
+		for (Map.Entry<String, Integer> order : new LinkedHashMap<>(session.destroyOrders).entrySet()) {
+			MemorySegment.StoredObject object = findObject(session, order.getKey());
+			if (object == null) {
+				continue;
+			}
+			ItemStack template = memoryStack(object);
+			if (template.isEmpty()) {
+				continue;
+			}
+			int qty = Math.min(Math.max(0, order.getValue()), recordedCount(object));
+			if (qty <= 0) {
+				continue;
+			}
+			if ("ghost_slot".equals(object.source)) {
+				if (CausalLedger.removeFromPresent(caster, session.target,
+						object.causalId, template) >= 0) {
+					destroyed++;
+				}
+			} else {
+				destroyed += CausalLedger.removeAmountFromPresent(caster, session.target,
+						object.causalId, template, qty);
+			}
+		}
+		session.destroyOrders.clear();
+		return destroyed;
+	}
+
+	private static MemorySegment.StoredObject findObject(Session session, String causalId) {
+		if (session == null || causalId == null || causalId.isEmpty()) {
+			return null;
+		}
+		for (MemorySegment.StoredObject object : session.objects) {
+			if (causalId.equals(object.causalId)) {
+				return object;
+			}
+		}
+		return null;
+	}
+
+	private static int objectCount(MemorySegment.StoredObject object) {
+		if (object == null) {
+			return 0;
+		}
+		if (object.remaining >= 0) {
+			return object.remaining;
+		}
+		return recordedCount(object);
+	}
+
+	/** 记录时的总量；结算订单不能按“目标现在还剩多少”截断，否则目标先拿光就会变成双份。 */
+	private static int recordedCount(MemorySegment.StoredObject object) {
+		if (object == null) {
+			return 0;
+		}
+		if (object.initialCount >= 0) {
+			return object.initialCount;
+		}
+		ItemStack stack = memoryStack(object);
+		return stack.isEmpty() ? 0 : stack.getCount();
+	}
+
+	/** 从施术者背包/光标里按种类收回指定数量，用于失败回滚和部分追溯。 */
+	/**
+	 * 结算成功一部分：把背包里指定数量的记忆复制品摘掉标记，变成真品。
+	 * 只动带 {@link CausalLedger#MEMORY_COPY} 的同种类物品，不碰玩家原有物品。
+	 */
+	private static int acceptMemoryKind(Session session, ServerPlayerEntity player, String kind, int amount) {
+		if (player == null || kind == null || amount <= 0) {
+			return 0;
+		}
+		int left = amount;
+		var inventory = player.getInventory();
+		for (int i = 0; i < inventory.size() && left > 0; i++) {
+			ItemStack stack = inventory.getStack(i);
+			if (stack.isEmpty() || !CausalLedger.isMemoryCopy(stack)
+					|| !itemKind(stack).equals(kind)) {
+				continue;
+			}
+			int take = Math.min(left, stack.getCount());
+			if (take >= stack.getCount()) {
+				CausalLedger.stripMemoryCopy(stack);
+				left -= take;
+				continue;
+			}
+			ItemStack real = stack.copy();
+			real.setCount(take);
+			CausalLedger.stripMemoryCopy(real);
+			stack.decrement(take);
+			if (!inventory.insertStack(real) && session != null) {
+				// 背包塞不下就先记着，传送回现实后再发，绝不能丢在记忆世界里。
+				session.pendingGrants.add(real);
+			}
+			left -= take;
+		}
+		return amount - left;
+	}
+
+	/**
+	 * 从施术者背包/光标里收回指定数量的记忆复制品（失败回滚、部分追溯、掉线清理）。
+	 *
+	 * <p>只动带 {@link CausalLedger#MEMORY_COPY} 标记的堆。以前这里按种类删，
+	 * 施术者原本就带着的同类物品会先被吃掉：进了记忆借走 3 个面包，回滚却扣了自己那 5 个。
+	 */
+	private static int removeKindFromPlayer(ServerPlayerEntity player, String kind, int amount) {
+		if (player == null || kind == null || amount <= 0) {
+			return 0;
+		}
+		int left = amount;
+		var inventory = player.getInventory();
+		for (int i = 0; i < inventory.size() && left > 0; i++) {
+			ItemStack stack = inventory.getStack(i);
+			if (stack.isEmpty() || !CausalLedger.isMemoryCopy(stack)
+					|| !itemKind(stack).equals(kind)) {
+				continue;
+			}
+			int take = Math.min(left, stack.getCount());
+			stack.decrement(take);
+			if (stack.isEmpty()) {
+				inventory.setStack(i, ItemStack.EMPTY);
+			}
+			left -= take;
+		}
+		try {
+			ItemStack cursor = player.currentScreenHandler.getCursorStack();
+			if (left > 0 && cursor != null && !cursor.isEmpty()
+					&& CausalLedger.isMemoryCopy(cursor) && itemKind(cursor).equals(kind)) {
+				int take = Math.min(left, cursor.getCount());
+				cursor.decrement(take);
+				left -= take;
+				if (cursor.isEmpty()) {
+					player.currentScreenHandler.setCursorStack(ItemStack.EMPTY);
+				}
+			}
+		} catch (Throwable ignored) {
+			// 界面还没建好
+		}
+		return amount - left;
+	}
+
+	private static void setStoredLevel(ItemStack stack, int level) {
+		if (stack == null || stack.isEmpty() || level <= 0) {
+			return;
+		}
+		stack.getOrCreateNbt().putInt("StoredLevel", level);
+	}
+
+	private static boolean removesCasterInventory(Session session, String causalId) {
+		if (session.target == null || !session.target.equals(session.caster) || causalId == null) {
+			return false;
+		}
+		return causalId.startsWith("inventory:") || causalId.startsWith("ghostslot:");
+	}
+
+	private static Map<String, Integer> countItemsByKind(ServerPlayerEntity player) {
+		Map<String, Integer> counts = new HashMap<>();
+		if (player == null) {
+			return counts;
+		}
+		var inventory = player.getInventory();
+		for (int i = 0; i < inventory.size(); i++) {
+			ItemStack stack = inventory.getStack(i);
+			if (!stack.isEmpty()) {
+				counts.merge(itemKind(stack), stack.getCount(), Integer::sum);
+			}
+		}
+		try {
+			ItemStack cursor = player.currentScreenHandler.getCursorStack();
+			if (cursor != null && !cursor.isEmpty()) {
+				counts.merge(itemKind(cursor), cursor.getCount(), Integer::sum);
+			}
+		} catch (Throwable ignored) {
+			// 界面还没建好
+		}
+		return counts;
+	}
+
+	/** 找一件同类的实际物品，用来把鬼槽等级写回真正的物品而不是模板。 */
+	private static ItemStack findStackByKind(ServerPlayerEntity player, String kind) {
+		if (player == null) {
+			return null;
+		}
+		var inventory = player.getInventory();
+		for (int i = 0; i < inventory.size(); i++) {
+			ItemStack stack = inventory.getStack(i);
+			if (!stack.isEmpty() && itemKind(stack).equals(kind)) {
+				return stack;
+			}
+		}
+		// 退出时可能正把物品拿在鼠标上。
+		try {
+			ItemStack cursor = player.currentScreenHandler.getCursorStack();
+			if (cursor != null && !cursor.isEmpty() && itemKind(cursor).equals(kind)) {
+				return cursor;
+			}
+		} catch (Throwable ignored) {
+			// 界面还没建好
+		}
+		return null;
+	}
+
+	/**
+	 * 找「进来时这个槽位不是这件东西」的同类堆，也就是记忆里新捡到的复制品。
+	 * 自己原来就带着一件完全相同的驾驭物时，先找普通同类会写错对象。
+	 */
+	private static ItemStack findExtraStack(ServerPlayerEntity player, String kind, Session session) {
+		if (player == null) {
+			return null;
+		}
+		var inventory = player.getInventory();
+		for (int i = inventory.size() - 1; i >= 0; i--) {
+			ItemStack stack = inventory.getStack(i);
+			if (!stack.isEmpty() && itemKind(stack).equals(kind)
+					&& !kind.equals(session.baselineSlots.get(i))) {
+				return stack;
+			}
+		}
+		try {
+			ItemStack cursor = player.currentScreenHandler.getCursorStack();
+			if (cursor != null && !cursor.isEmpty() && itemKind(cursor).equals(kind)) {
+				return cursor;
+			}
+		} catch (Throwable ignored) {
+			// 界面还没建好
+		}
+		return findStackByKind(player, kind);
+	}
+
+	private static void removeExcessItems(ServerPlayerEntity player, Map<String, Integer> expected) {
+		if (player == null) {
+			return;
+		}
+		Map<String, Integer> current = countItemsByKind(player);
+		for (Map.Entry<String, Integer> entry : current.entrySet()) {
+			int excess = entry.getValue() - expected.getOrDefault(entry.getKey(), 0);
+			if (excess <= 0) {
+				continue;
+			}
+			removeItemsByKind(player, entry.getKey(), excess);
+		}
+	}
+
+	private static int removeItemsByKind(ServerPlayerEntity player, String kind, int amount) {
+		int remaining = amount;
+		var inventory = player.getInventory();
+		for (int i = 0; i < inventory.size() && remaining > 0; i++) {
+			ItemStack stack = inventory.getStack(i);
+			if (stack.isEmpty() || !itemKind(stack).equals(kind)) {
+				continue;
+			}
+			int take = Math.min(remaining, stack.getCount());
+			stack.decrement(take);
+			remaining -= take;
+			if (stack.isEmpty()) {
+				inventory.setStack(i, ItemStack.EMPTY);
+			}
+		}
+		if (remaining > 0) {
+			try {
+				ItemStack cursor = player.currentScreenHandler.getCursorStack();
+				if (cursor != null && !cursor.isEmpty() && itemKind(cursor).equals(kind)) {
+					int take = Math.min(remaining, cursor.getCount());
+					cursor.decrement(take);
+					remaining -= take;
+					if (cursor.isEmpty()) {
+						player.currentScreenHandler.setCursorStack(ItemStack.EMPTY);
+					}
+				}
+			} catch (Throwable ignored) {
+				// 界面还没建好
+			}
+		}
+		try {
+			player.playerScreenHandler.syncState();
+		} catch (Throwable ignored) {
+			// 玩家正在关界面
+		}
+		return amount - remaining;
+	}
+
+	/** 只比较物品 id + NBT，不含数量；用于正常叠加和按堆收回。 */
+	private static String itemKind(ItemStack stack) {
+		if (stack == null || stack.isEmpty()) {
+			return "0";
+		}
+		NbtCompound nbt = stack.getNbt() == null ? new NbtCompound() : stack.getNbt().copy();
+		nbt.remove(CausalLedger.MEMORY_TAG);
+		nbt.remove(CausalLedger.MEMORY_REF);
+		nbt.remove(CausalLedger.LEGACY_CAUSAL_KEY);
+		return Registries.ITEM.getId(stack.getItem()) + "|" + (nbt.isEmpty() ? "" : nbt);
+	}
+
+	private static void finish(Session session, ServerPlayerEntity caster, boolean resolve) {
+		int taken = 0;
+		int lost = 0;
+		int destroyed = 0;
+		try {
+			// 先关掉可能开着的容器界面：vanilla 关屏会把光标上的物品退回背包，
+			// 这样结算/收回才能覆盖光标里的记忆副本；也避免带着 GUI 跨维度。
+			try {
+				caster.closeHandledScreen();
+			} catch (Throwable ignored) {
+				// 界面已关闭时忽略
+			}
+			if (resolve) {
+				// 退出前再对一次容器：玩家可能在最后一 tick 打开箱子拿了东西。
+				tickMemoryContainers(session, caster);
+				int[] result = settleItems(session, caster);
+				taken = result[0];
+				lost = result[1];
+				destroyed = destroyItems(session, caster);
+			} else {
+				purgeSessionItems(session, caster);
+			}
+			ServerPlayerEntity target = session.target == null ? null
+					: caster.getServer().getPlayerManager().getPlayer(session.target);
+
+			ServerWorld back = caster.getServer().getWorld(session.returnDim);
+			if (back == null) {
+				back = caster.getServer().getOverworld();
+			}
+			if (session.bodyId != null && back != null) {
+				Entity body = back.getEntity(session.bodyId);
+				if (body != null) {
+					body.discard();
+				}
+			}
+			// 界面已在结算前关闭，这里直接传送回原维度。
+			if (back != null) {
+				caster.teleport(back, session.returnPos.x, session.returnPos.y, session.returnPos.z,
+						session.yaw, session.pitch);
+			}
+			caster.setInvisible(session.wasInvisible);
+			// N8 顺序：先补发（grant 内每个分支都已摘标），再统一 purge 背包/末影箱/光标里的残留复制品。
+			grantPending(session, caster);
+			purgeAllMemoryCopies(caster);
+			discardDrops(session);
+			discardEchoes(session);
+			if (session.shell != null) {
+				session.shell.clear();
+			}
+			MemoryDimension.release(session.handle);
+			session.handle = null;
+
+			if (resolve) {
+				String who = target == null ? "目标" : target.getName().getString();
+				if (taken > 0) {
+					caster.sendMessage(Text.literal("§a追溯成功：§f从 " + who + " 的现实里拿走 " + taken + " 件"), false);
+				}
+				if (lost > 0) {
+					caster.sendMessage(Text.literal("§7" + who + " 的现实对不上记忆，收回 " + lost + " 件复制品"), false);
+				}
+				if (destroyed > 0) {
+					caster.sendMessage(Text.literal("§c你在记忆里销毁了 " + destroyed + " 件物品，"
+							+ who + " 的现实里对应消失"), false);
+				}
+				if (taken == 0 && lost == 0 && destroyed == 0) {
+					caster.sendMessage(Text.literal("§7你什么也没带走"), false);
+				}
+				// F07：缺口数量+原因展示后清空账本；缺口不阻断退出。
+				MemoryUi.showShortfalls(caster);
+			}
+		} finally {
+			// N2/F13：无论结算是否抛异常，都释放本会话物理槽位占用并摘除会话表，避免残留会话。
+			if (session.sessionId != null && !session.sessionId.isEmpty()) {
+				ContainerBook.releaseSession(session.sessionId);
+			}
+			SESSIONS.remove(session.caster);
+		}
+	}
+
+	/**
+	 * 退出时补发鬼槽驾驭物和施术者塞进记忆容器又被清出的东西。
+	 *
+	 * <p>N8：无论成功并入背包还是溢出掉在地上，都必须先 stripMemoryCopy，
+	 * 保证补发件不带 eon_memory_copy 标记（真实物品本就无标，strip 为空操作）。
+	 */
+	private static void grantPending(Session session, ServerPlayerEntity caster) {
+		if (session.pendingGrants.isEmpty() || caster == null) {
+			return;
+		}
+		for (ItemStack stack : session.pendingGrants) {
+			if (stack == null || stack.isEmpty()) {
+				continue;
+			}
+			ItemStack copy = stack.copy();
+			CausalLedger.stripMemoryCopy(copy);
+			if (!caster.getInventory().insertStack(copy)) {
+				// 背包塞不下：掉在玩家脚边，同样先摘标，不能把记忆复制品标带出记忆世界。
+				CausalLedger.stripMemoryCopy(copy);
+				caster.dropItem(copy, false);
+			}
+		}
+		session.pendingGrants.clear();
+	}
+
+	/**
+	 * N8：退出/掉线统一清理记忆复制品：主背包 + 光标（A 组 purgeMemoryCopies）+ 末影箱。
+	 * 只扫玩家自身物品栏，<b>不扫任何世界容器</b>，避免误删现实箱子里的东西。
+	 */
+	private static void purgeAllMemoryCopies(ServerPlayerEntity caster) {
+		if (caster == null) {
+			return;
+		}
+		try {
+			CausalLedger.purgeMemoryCopies(caster);
+		} catch (Throwable ignored) {
+			// 背包/光标清理失败也要继续扫末影箱
+		}
+		try {
+			Inventory ender = caster.getEnderChestInventory();
+			for (int i = 0; i < ender.size(); i++) {
+				ItemStack stack = ender.getStack(i);
+				if (!stack.isEmpty() && CausalLedger.isMemoryCopy(stack)) {
+					ender.setStack(i, ItemStack.EMPTY);
+				}
+			}
+			ender.markDirty();
+		} catch (Throwable ignored) {
+			// 末影箱未就绪时忽略，不阻断退出
+		}
+	}
+
+	/** 玩家掉线等无法结算的情况，只清场。 */
+	private static void discard(Session session) {
+		discard(session, null);
+	}
+
+	private static void discard(Session session, ServerPlayerEntity knownCaster) {
+		ServerPlayerEntity caster = knownCaster != null ? knownCaster
+				: session.memoryWorld.getServer().getPlayerManager().getPlayer(session.caster);
+		try {
+			if (caster != null && !caster.isDead()) {
+				ServerWorld overworld = session.memoryWorld.getServer().getOverworld();
+				BlockPos spawn = overworld.getSpawnPos();
+				try {
+					caster.closeHandledScreen();
+				} catch (Throwable ignored) {
+					// 界面已关闭
+				}
+				caster.teleport(overworld, spawn.getX() + 0.5, spawn.getY(), spawn.getZ() + 0.5,
+						caster.getYaw(), caster.getPitch());
+			}
+			if (caster != null) {
+				purgeSessionItems(session, caster);
+				// N8 顺序：先补发（摘标），再统一 purge 背包/末影箱/光标残留复制品。
+				grantPending(session, caster);
+				purgeAllMemoryCopies(caster);
+			}
+			discardDrops(session);
+			discardEchoes(session);
+			if (session.shell != null) {
+				session.shell.clear();
+			}
+			MemoryDimension.release(session.handle);
+			session.handle = null;
+		} finally {
+			// N2/F13：掉线/中断同样释放占用并摘除会话表；断线事件外层还有 clearOpenContainer 兜底。
+			if (session.sessionId != null && !session.sessionId.isEmpty()) {
+				ContainerBook.releaseSession(session.sessionId);
+			}
+			SESSIONS.remove(session.caster);
+		}
+	}
+
+	private static void discardDrops(Session session) {
+		for (UUID id : session.drops) {
+			Entity entity = session.memoryWorld.getEntity(id);
+			if (entity != null) {
+				entity.discard();
+			}
+		}
+		session.drops.clear();
+	}
+
+	private static ItemStack parse(String snbt) {
+		try {
+			return ItemStack.fromNbt(StringNbtReader.parse(snbt));
+		} catch (Exception ignored) {
+			return ItemStack.EMPTY;
+		}
+	}
+}

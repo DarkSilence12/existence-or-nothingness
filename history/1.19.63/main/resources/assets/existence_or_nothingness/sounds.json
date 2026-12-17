@@ -1,0 +1,12 @@
+{
+	"ritual_bell": {
+		"subtitle": "subtitles.existence_or_nothingness.ritual_bell",
+		"sounds": [
+			{
+				"name": "existence_or_nothingness:ritual_bell",
+				"volume": 1.0,
+				"attenuation_distance": 48
+			}
+		]
+	}
+}

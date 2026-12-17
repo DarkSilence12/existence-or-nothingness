@@ -1,0 +1,18 @@
+{
+	"display": {
+		"icon": { "item": "existence_or_nothingness:wuwen_ghost" },
+		"title": { "text": "无闻鬼" },
+		"description": { "text": "获得无闻鬼的驾驭物" },
+		"frame": "task",
+		"show_toast": true,
+		"announce_to_chat": false
+	},
+	"criteria": {
+		"has_item": {
+			"trigger": "minecraft:inventory_changed",
+			"conditions": {
+				"items": [ { "items": [ "existence_or_nothingness:wuwen_ghost" ] } ]
+			}
+		}
+	}
+}

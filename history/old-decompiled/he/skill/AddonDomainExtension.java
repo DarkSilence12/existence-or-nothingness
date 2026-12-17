@@ -1,0 +1,196 @@
+package he.skill;
+
+import he.ExistenceOrNothingness;
+import he.compat.GuiyuDomainCompat;
+import net.minecraft.class_1657;
+import net.minecraft.class_1799;
+import net.minecraft.class_3222;
+import com.xie.smfs.api.TameableItemAPI;
+import com.xie.smfs.item.BlockGhostItem;
+import com.xie.smfs.item.FogGhostItem;
+import com.xie.smfs.item.FoodGhostItem;
+import com.xie.smfs.item.GhostFireItem;
+import com.xie.smfs.item.GhostOfficerItem;
+import com.xie.smfs.item.GhostSmokeItem;
+import com.xie.smfs.item.GhostWindItem;
+import com.xie.smfs.item.QiaomenGhostItem;
+import com.xie.smfs.item.SilentGhostEyeItem;
+import com.xie.smfs.item.VillagerGhostItem;
+import com.xie.smfs.manager.GhostDomainManager;
+import com.xie.smfs.manager.MainGhostManager;
+
+
+/**
+ * 无闻 / 无视鬼域的「本体扩展」—— 让 K 不要求这两只鬼是主鬼。
+ *
+ * <p>本体 {@code toggleGhostDomain} 的内置分支只认硬编码的内置鬼；
+ * 但它提供了 {@link GhostDomainManager.GhostDomainExtension} 扩展点。
+ * 本模组注册一个扩展：
+ * <ul>
+ *   <li>玩家驾驭了无闻 / 无视，且主鬼不是本体那些有鬼域的鬼 → 由本扩展接管 K；</li>
+ *   <li>主鬼是本体鬼（鬼眼 / 鬼火 / 雾鬼…）时 <b>不抢</b>，让本体按自己的规则开；</li>
+ *   <li>主鬼是无闻 / 无视时，开对应的鬼域；</li>
+ *   <li>主鬼是别的鬼、两只都驾驭时，开等级更高的那只（同级优先无视）。</li>
+ * </ul>
+ *
+ * <p>这样就不再需要 {@code WushiSkillKeys} 自己轮询 K，也不会出现
+ * 「本体开一个、附属再开一个」的双重开关。
+ *
+ * @author 长河
+ * @license MIT
+ */
+public final class AddonDomainExtension implements GhostDomainManager.GhostDomainExtension {
+
+	private AddonDomainExtension() {
+	}
+
+	/**
+	 * 真正注册到本体。
+	 *
+	 * <p><b>只能由 {@link DomainExtensionState#init()} 反射调用</b>：
+	 * 旧版本体没有 {@code GhostDomainExtension}，这个类一旦被直接加载就会
+	 * {@code NoClassDefFoundError}。
+	 */
+	public static void register() {
+		GhostDomainManager.registerGhostDomainExtension(new AddonDomainExtension());
+		ExistenceOrNothingness.LOGGER.info("[{}] 已注册本体鬼域扩展（无闻 / 无视，不要求主鬼）",
+				ExistenceOrNothingness.MOD_ID);
+	}
+
+	@Override
+	public boolean matches(class_1657 player, class_1799 stack) {
+		if (!(player instanceof class_3222)) {
+			return false;
+		}
+		// 神不玩鬼域：神域期间按 K 只开神域，绝不带出身上任何一只鬼的鬼域。
+		// 这是上一版「神域一开，别的鬼的域也跟着冒出来」的直接教训。
+		if (he.god.GodStore.isGod(player.method_5667())) {
+			return false;
+		}
+		try {
+			// 主鬼是本体那些有鬼域的鬼时让本体先处理，避免抢掉红域 / 绿域 / 雾域等
+			if (hasBaseDomainMainGhost(player)) {
+				return false;
+			}
+			if (!hasTamed(player, ExistenceOrNothingness.WUWEN_GHOST)
+					&& !hasTamed(player, ExistenceOrNothingness.WUSHI_GHOST)) {
+				return false;
+			}
+			// 主鬼不是本模组的鬼、但身上还有本体鬼域时，让本体按自己的回退规则开，
+			// 不抢本体鬼的鬼域
+			String main = mainGhostType(player);
+			boolean addonMain = ExistenceOrNothingness.WUWEN_GHOST.equals(main)
+					|| ExistenceOrNothingness.WUSHI_GHOST.equals(main);
+			return addonMain || !hasAnyBaseDomainGhost(player);
+		} catch (Throwable t) {
+			return false;
+		}
+	}
+
+	@Override
+	public void enable(class_1657 player, int level) {
+		if (!(player instanceof class_3222 serverPlayer)) {
+			return;
+		}
+		int wuwen = WuwenSkillController.ghostLevel(player);
+		int wushi = WushiSkillController.ghostLevel(player);
+		String main = mainGhostType(player);
+
+		if (ExistenceOrNothingness.WUWEN_GHOST.equals(main) && wuwen > 0) {
+			openWuwen(serverPlayer, wuwen);
+			return;
+		}
+		if (ExistenceOrNothingness.WUSHI_GHOST.equals(main) && wushi > 0) {
+			openWushi(serverPlayer, wushi);
+			return;
+		}
+		if (wuwen > 0 && wushi > 0) {
+			if (wuwen > wushi) {
+				openWuwen(serverPlayer, wuwen);
+			} else {
+				openWushi(serverPlayer, wushi);
+			}
+			return;
+		}
+		if (wuwen > 0) {
+			openWuwen(serverPlayer, wuwen);
+		} else if (wushi > 0) {
+			openWushi(serverPlayer, wushi);
+		}
+	}
+
+	private static void openWuwen(class_3222 player, int ghostLevel) {
+		DomainExtensionState.markOpened(player, ExistenceOrNothingness.WUWEN_GHOST);
+		WuwenDomain.open(player);
+		ExistenceOrNothingness.LOGGER.info("[{}] {} 用本体 K 张开无闻鬼域（鬼等级 {}，鬼域第 {} 层）",
+				ExistenceOrNothingness.MOD_ID, player.method_5477().getString(), ghostLevel,
+				GuiyuDomainCompat.addonLevel(player));
+	}
+
+	private static void openWushi(class_3222 player, int ghostLevel) {
+		DomainExtensionState.markOpened(player, ExistenceOrNothingness.WUSHI_GHOST);
+		WushiDomain.open(player);
+		ExistenceOrNothingness.LOGGER.info("[{}] {} 用本体 K 张开无视鬼域（鬼等级 {}，鬼域第 {} 层）",
+				ExistenceOrNothingness.MOD_ID, player.method_5477().getString(), ghostLevel,
+				GuiyuDomainCompat.addonLevel(player));
+	}
+
+	// ------------------------------------------------------------------
+	// 工具
+	// ------------------------------------------------------------------
+
+	private static boolean hasBaseDomainMainGhost(class_1657 player) {
+		return MainGhostManager.isMainGhostType(player, SilentGhostEyeItem.class)
+				|| MainGhostManager.isMainGhostType(player, GhostFireItem.class)
+				|| MainGhostManager.isMainGhostType(player, FogGhostItem.class)
+				|| MainGhostManager.isMainGhostType(player, BlockGhostItem.class)
+				|| MainGhostManager.isMainGhostType(player, FoodGhostItem.class)
+				|| MainGhostManager.isMainGhostType(player, QiaomenGhostItem.class)
+				|| MainGhostManager.isMainGhostType(player, VillagerGhostItem.class)
+				|| MainGhostManager.isMainGhostType(player, GhostWindItem.class)
+				|| MainGhostManager.isMainGhostType(player, GhostOfficerItem.class)
+				|| MainGhostManager.isMainGhostType(player, GhostSmokeItem.class);
+	}
+
+	/** 身上是否驾驭了任意一只本体鬼域鬼（用于让本体保留回退开域权）。 */
+	private static boolean hasAnyBaseDomainGhost(class_1657 player) {
+		return GhostDomainManager.hasValidGhostEye(player)
+				|| GhostDomainManager.hasValidGhostFire(player)
+				|| GhostDomainManager.hasFogGhost(player)
+				|| GhostDomainManager.hasBlockGhost(player)
+				|| GhostDomainManager.hasFoodGhost(player)
+				|| GhostDomainManager.hasQiaomenGhost(player)
+				|| GhostDomainManager.hasVillagerGhost(player)
+				|| GhostDomainManager.hasGhostWind(player)
+				|| GhostDomainManager.hasGhostOfficer(player)
+				|| GhostDomainManager.hasGhostSmoke(player);
+	}
+
+	private static boolean hasTamed(class_1657 player, String ghostType) {
+		TameableItemAPI api = ExistenceOrNothingness.tameable();
+		if (api == null) {
+			return false;
+		}
+		try {
+			return api.hasTamedGhost(player, ghostType);
+		} catch (Throwable t) {
+			return false;
+		}
+	}
+
+	private static String mainGhostType(class_1657 player) {
+		TameableItemAPI api = ExistenceOrNothingness.tameable();
+		if (api == null) {
+			return null;
+		}
+		try {
+			int slot = MainGhostManager.getMainGhostSlot(player);
+			if (slot < 0) {
+				return null;
+			}
+			return api.getGhostTypeInSlot(player, slot);
+		} catch (Throwable t) {
+			return null;
+		}
+	}
+}

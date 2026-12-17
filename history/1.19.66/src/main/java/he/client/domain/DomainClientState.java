@@ -1,0 +1,314 @@
+package he.client.domain;
+
+import he.ExistenceOrNothingness;
+import he.god.domain.DomainNet;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.network.PacketByteBuf;
+import net.minecraft.util.math.Vec3d;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 客户端手里的神域：只负责「这一帧要画在哪、多浓」。
+ *
+ * <p>服务端每 5 tick 给一帧几何，这里做两件事：
+ * <ol>
+ *   <li><b>插值</b>：圆心向目标缓动，别的玩家看到的球不会一顿一顿地跳；</li>
+ *   <li><b>就地跟随</b>：如果本地玩家就是神，随身域直接钉在自己脚下 ——
+ *       神域是「我于何处」，不该有半拍延迟。</li>
+ * </ol>
+ *
+ * <p>另外 2 秒收不到包就自己淡出：服务端崩了 / 掉线了，画面不能永远挂着一个球。
+ *
+ * @author 长河
+ * @license MIT
+ */
+public final class DomainClientState {
+
+	/** 圆心缓动系数（每 tick）。 */
+	private static final double CENTER_LERP = 0.35;
+	/** 强度缓动系数（每 tick）。 */
+	private static final float STRENGTH_LERP = 0.22f;
+	/** 多久没收到包就开始淡出（毫秒）。 */
+	private static final long STALE_MS = 2000L;
+
+	private static final List<Center> CENTERS = new ArrayList<>();
+
+	private static float strength;
+	private static float targetStrength;
+	private static boolean fullDimension;
+	private static long lastPacketAt;
+
+	private DomainClientState() {
+	}
+
+	// ------------------------------------------------------------------
+	// 一座域
+	// ------------------------------------------------------------------
+
+	public static final class Center {
+		public final String dim;
+		public final boolean pinned;
+		public int radius;
+
+		public double tx;
+		public double ty;
+		public double tz;
+
+		public double rx;
+		public double ry;
+		public double rz;
+
+		Center(String dim, boolean pinned, int radius, double x, double y, double z) {
+			this.dim = dim;
+			this.pinned = pinned;
+			this.radius = radius;
+			this.tx = x;
+			this.ty = y;
+			this.tz = z;
+			this.rx = x;
+			this.ry = y;
+			this.rz = z;
+		}
+
+		/** 视觉半径：开域时先撑出一个明显的圈子，再长到 R。 */
+		public double visualRadius() {
+			return radius * (0.35 + 0.65 * strength);
+		}
+
+		/** 视觉浓度：几乎一开就看得见，不是慢慢从 0 淡进来。 */
+		public static float visibility() {
+			return 0.45f + 0.55f * strength;
+		}
+
+		public boolean contains(double x, double y, double z) {
+			double r = visualRadius();
+			double dx = x - rx;
+			double dy = y - ry;
+			double dz = z - rz;
+			return dx * dx + dy * dy + dz * dz <= r * r;
+		}
+
+		/** 到某个点的距离平方。 */
+		public double squaredDistanceTo(double x, double y, double z) {
+			double dx = x - rx;
+			double dy = y - ry;
+			double dz = z - rz;
+			return dx * dx + dy * dy + dz * dz;
+		}
+
+		/** 到某个点的距离平方。 */
+		public double squaredDistanceTo(Vec3d point) {
+			return squaredDistanceTo(point.x, point.y, point.z);
+		}
+	}
+
+	// ------------------------------------------------------------------
+	// 网络
+	// ------------------------------------------------------------------
+
+	public static void init() {
+		ClientPlayNetworking.registerGlobalReceiver(DomainNet.S2C_DOMAIN,
+				(client, handler, buf, sender) -> {
+					int strength = buf.readUnsignedByte();
+					int flags = buf.readUnsignedByte();
+					int count = buf.readUnsignedByte();
+					List<Center> incoming = new ArrayList<>(count);
+					for (int i = 0; i < count; i++) {
+						int radius = buf.readShort();
+						float x = buf.readFloat();
+						float y = buf.readFloat();
+						float z = buf.readFloat();
+						boolean pinned = buf.readByte() == 1;
+						String dim = buf.readString(64);
+						incoming.add(new Center(dim, pinned, radius, x, y, z));
+					}
+					boolean full = (flags & DomainNet.FLAG_FULL) != 0;
+					client.execute(() -> accept(incoming, strength / 255.0f, full));
+				});
+	}
+
+	private static void accept(List<Center> incoming, float strength, boolean full) {
+		lastPacketAt = System.currentTimeMillis();
+		targetStrength = strength;
+		fullDimension = full;
+
+		List<Center> merged = new ArrayList<>(incoming.size());
+		for (Center next : incoming) {
+			Center match = find(CENTERS, next);
+			if (match == null) {
+				merged.add(next);
+			} else {
+				match.tx = next.tx;
+				match.ty = next.ty;
+				match.tz = next.tz;
+				match.radius = next.radius;
+				merged.add(match);
+			}
+		}
+		CENTERS.clear();
+		CENTERS.addAll(merged);
+	}
+
+	private static Center find(List<Center> list, Center next) {
+		for (Center center : list) {
+			if (center.pinned != next.pinned || !center.dim.equals(next.dim)) {
+				continue;
+			}
+			if (!next.pinned) {
+				return center;
+			}
+			double dx = center.tx - next.tx;
+			double dz = center.tz - next.tz;
+			if (dx * dx + dz * dz <= 36.0) {
+				return center;
+			}
+		}
+		return null;
+	}
+
+	// ------------------------------------------------------------------
+	// 每 tick
+	// ------------------------------------------------------------------
+
+	public static void tick(MinecraftClient client) {
+		ClientWorld world = client.world;
+		ClientPlayerEntity player = client.player;
+		if (world == null || player == null) {
+			reset();
+			return;
+		}
+
+		long now = System.currentTimeMillis();
+		boolean stale = now - lastPacketAt > STALE_MS;
+		if (stale) {
+			targetStrength = 0.0f;
+		}
+		if (strength < targetStrength) {
+			strength = Math.min(targetStrength, strength + STRENGTH_LERP);
+		} else if (strength > targetStrength) {
+			strength = Math.max(targetStrength, strength - STRENGTH_LERP * 1.4f);
+		}
+
+		String dim = world.getRegistryKey().getValue().toString();
+		for (Center center : CENTERS) {
+			if (!center.dim.equals(dim)) {
+				continue;
+			}
+			center.rx += (center.tx - center.rx) * CENTER_LERP;
+			center.ry += (center.ty - center.ry) * CENTER_LERP;
+			center.rz += (center.tz - center.rz) * CENTER_LERP;
+		}
+		if (isLocalGod(client)) {
+			for (Center center : CENTERS) {
+				if (center.pinned || !center.dim.equals(dim)) {
+					continue;
+				}
+				center.rx = player.getX();
+				center.ry = player.getY();
+				center.rz = player.getZ();
+			}
+		}
+	}
+
+	private static boolean isLocalGod(MinecraftClient client) {
+		return client.player != null && he.client.GodClientState.isGodName(client.player.getUuid());
+	}
+
+	// ------------------------------------------------------------------
+	// 查询
+	// ------------------------------------------------------------------
+
+	/**
+	 * 当前世界要画的域（由近到远，最多 3 座）。
+	 *
+	 * <p>上限不是省事：一座球壳 ~1.4 万顶点，四座信标同时可见时帧数会明显掉。
+	 * 远处的球壳本来就只剩一个小点，直接不画。
+	 */
+	public static List<Center> visible(ClientWorld world, Vec3d camera) {
+		List<Center> list = new ArrayList<>(CENTERS.size());
+		if (world == null || strength <= 0.01f) {
+			return list;
+		}
+		String dim = world.getRegistryKey().getValue().toString();
+		for (Center center : CENTERS) {
+			if (!center.dim.equals(dim)) {
+				continue;
+			}
+			double limit = center.visualRadius() * 4.0 + 64.0;
+			if (center.squaredDistanceTo(camera) > limit * limit) {
+				continue;
+			}
+			list.add(center);
+		}
+		list.sort((a, b) -> Double.compare(a.squaredDistanceTo(camera), b.squaredDistanceTo(camera)));
+		if (list.size() > 3) {
+			return list.subList(0, 3);
+		}
+		return list;
+	}
+
+	/** 相机是否在任意一座域里。 */
+	public static boolean inside(Vec3d camera, ClientWorld world) {
+		return containing(world, camera) != null;
+	}
+
+	/** 相机所在的那座域（不在任何域里返回 {@code null}）。 */
+	public static Center containing(ClientWorld world, Vec3d camera) {
+		if (world == null || strength <= 0.01f) {
+			return null;
+		}
+		String dim = world.getRegistryKey().getValue().toString();
+		for (Center center : CENTERS) {
+			if (center.dim.equals(dim) && center.contains(camera.x, camera.y, camera.z)) {
+				return center;
+			}
+		}
+		return null;
+	}
+
+	public static float strength() {
+		return strength;
+	}
+
+	/**
+	 * 这座维度里有没有「随身域」——有就说明神就在这座维度。
+	 *
+	 * <p>「全维度 / 失去边界」只作用于神所在的那座维度（服务端
+	 * {@code DomainServer#applyPassives} 也是按 {@code world == god.getWorld()} 算的），
+	 * 所以客户端要用「随身域在不在本维度」来判，而不是「我是不是神」——
+	 * 别人在神所在的维度里同样会吃到全维度的画面。
+	 */
+	public static boolean followingIn(String dim) {
+		if (dim == null) {
+			return false;
+		}
+		for (Center center : CENTERS) {
+			if (!center.pinned && center.dim.equals(dim)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	public static boolean fullDimension() {
+		return fullDimension;
+	}
+
+	/** 客户端已经没有任何域在生效。 */
+	public static boolean idle() {
+		return strength <= 0.01f && CENTERS.isEmpty();
+	}
+
+	public static void reset() {
+		CENTERS.clear();
+		strength = 0.0f;
+		targetStrength = 0.0f;
+		fullDimension = false;
+		lastPacketAt = 0L;
+	}
+}

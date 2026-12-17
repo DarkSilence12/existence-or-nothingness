@@ -1,0 +1,14 @@
+build/
+run/
+run-server/
+.gradle/
+.gradle-home/
+.idea/
+.vscode/
+*.iml
+*.log
+libs/*.jar
+!libs/.gitkeep
+out/
+bin/
+.tmp/

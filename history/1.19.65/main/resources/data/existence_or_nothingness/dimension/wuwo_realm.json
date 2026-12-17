@@ -1,0 +1,18 @@
+{
+	"type": "existence_or_nothingness:wuwo_realm",
+	"generator": {
+		"type": "minecraft:flat",
+		"settings": {
+			"biome": "minecraft:the_void",
+			"lakes": false,
+			"features": false,
+			"layers": [
+				{
+					"height": 1,
+					"block": "minecraft:barrier"
+				}
+			],
+			"structure_overrides": []
+		}
+	}
+}

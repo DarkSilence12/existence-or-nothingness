@@ -1,0 +1,16 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "he.compat.guiyubuding.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "mixins": [
+    "GuiyuBusXiangMixin",
+    "GuiyuBloodLakeXiangMixin",
+    "GuiyuInvasionXiangMixin",
+    "GuiyuSneakJGuardMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  },
+  "refmap": "existence_or_nothingness-refmap.json"
+}

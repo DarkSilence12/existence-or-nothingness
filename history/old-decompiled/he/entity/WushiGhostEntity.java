@@ -1,0 +1,160 @@
+package he.entity;
+
+import he.skill.SenseState;
+import com.xie.smfs.entity.GhostEntity;
+import java.util.function.Predicate;
+import net.minecraft.class_1299;
+import net.minecraft.class_1309;
+import net.minecraft.class_1400;
+import net.minecraft.class_1657;
+import net.minecraft.class_1937;
+import net.minecraft.class_5134;
+
+/**
+ * 无视鬼 —— 长河 · Existence or Nothingness。
+ *
+ * <h2>设定</h2>
+ * <ul>
+ *   <li>鬼域：有（不可飞行）—— 父类已提供鬼域，这里不设置飞行控制器。</li>
+ *   <li>强度 1500 / 力量 20 / 抗性 5 / 复苏因子 0.1。</li>
+ *   <li><b>袭击一切有视力的生物</b>：只要目标存活、不是同类厉鬼、
+ *       视力损失不到 10 级，就是攻击对象。</li>
+ *   <li><b>目标视力损失到 10 级后，就无法再被无视鬼袭击</b>。</li>
+ * </ul>
+ *
+ * <h2>实现说明</h2>
+ * 「有视力」= 目标存活、不是同类厉鬼、{@link SenseState#hasVision} 为真。
+ * 1~9 级的视力损失仍然算有视力，只有 10 级才算失去。
+ * 只覆写逻辑，<b>不重复添加 {@code MeleeAttackGoal}</b> —— 父类
+ * {@code initGoals()} 已装配近战 AI，重复添加会导致双倍攻击。
+ *
+ * @author 长河
+ * @license MIT
+ */
+public class WushiGhostEntity extends GhostEntity {
+
+	/** 鬼域半径，同时也是「透视 / 失明 / 感受」的作用范围。 */
+	public static final double DOMAIN_RADIUS = 32.0;
+
+	public WushiGhostEntity(class_1299<? extends GhostEntity> entityType, class_1937 world) {
+		super(
+				entityType,
+				world,
+				/* hasGhostDomain       */ true,
+				/* ghostDomainLevel     */ 1,
+				/* ghostDomainRadius    */ DOMAIN_RADIUS,
+				/* terrorLevel          */ 'C',
+				/* maxSpiritualStrength */ 1500,
+				/* spiritualDamage      */ 20,
+				/* spiritualResistance  */ 5,
+				/* recoveryFactor       */ 0.1f
+		);
+		this.ghostLevel = 4;
+		this.attackCooldown = 20;
+
+		setAttribute(class_5134.field_23716, 1500.0);
+		setAttribute(class_5134.field_23719, 0.25);
+		setAttribute(class_5134.field_23721, 20.0);
+		setAttribute(class_5134.field_23717, DOMAIN_RADIUS);
+	}
+
+	private void setAttribute(net.minecraft.class_1320 attribute, double value) {
+		var instance = this.method_5996(attribute);
+		if (instance != null) {
+			instance.method_6192(value);
+		}
+	}
+
+	/**
+	 * 「有视力」判定 —— 整个无视鬼攻击逻辑的唯一出口。
+	 * 其他地方要判断能不能打，都调用它。
+	 *
+	 * <p>目标视力损失到 10 级后，就不再「有视力」，也无法再被袭击。
+	 */
+	public static boolean canBeAttacked(class_1309 entity) {
+		return canBeAttacked(entity, false);
+	}
+
+	/**
+	 * 玩家「袭击」用的判定：厉鬼同样有视力、同样可以被袭击。
+	 *
+	 * <p>本体的鬼 AI 仍然用 {@link #canBeAttacked(class_1309)}（同类不互殴），
+	 * 但玩家的技能不应该被这条规则挡住 —— 否则对着厉鬼按 J 只会提示没有目标。
+	 */
+	public static boolean canBeAttackedByPlayer(class_1309 entity) {
+		return canBeAttacked(entity, true);
+	}
+
+	private static boolean canBeAttacked(class_1309 entity, boolean allowGhost) {
+		if (entity == null || !entity.method_5805()) {
+			return false;
+		}
+		// 10 级视力损失才算失去视力；1~9 级仍然有视力
+		if (!SenseState.hasVision(entity)) {
+			return false;
+		}
+		// 鬼 AI 之间不互相攻击；玩家主动袭击不受此限制
+		if (!allowGhost && entity instanceof GhostEntity) {
+			return false;
+		}
+		return true;
+	}
+
+	@Override
+	protected void method_5959() {
+		super.method_5959();
+		// 优先级 0：主动袭击「非玩家」的可袭击生物。
+		// 玩家交给本体鬼域的袭击规律（GhostEntity 每秒用 shouldAttackPlayer 判定），
+		// 我们如果把玩家也抢成 getTarget，本体那条规律里的 `getTarget() != player`
+		// 会直接失效 —— 这就是之前「袭击无效」的一半原因。
+		this.field_6185.method_6277(0, new class_1400<>(
+				this,
+				class_1309.class,
+				10,
+				true,
+				false,
+				(Predicate<class_1309>) this::isValidCreatureTarget));
+	}
+
+	/** 目标选择器：只挑非玩家生物。 */
+	private boolean isValidCreatureTarget(class_1309 entity) {
+		return !(entity instanceof class_1657) && isValidTarget(entity);
+	}
+
+	/** 目标选择器的完整判定。 */
+	private boolean isValidTarget(class_1309 entity) {
+		if (!canBeAttacked(entity)) {
+			return false;
+		}
+		if (isSuppressed() || isDeadlocked()) {
+			return false;
+		}
+		if (attackCooldown > 0) {
+			return false;
+		}
+		// 只打鬼域内的目标
+		if (this.method_5858(entity) > DOMAIN_RADIUS * DOMAIN_RADIUS) {
+			return false;
+		}
+		// 不攻击已经驾驭了无视鬼的玩家（自己人）
+		if (entity instanceof class_1657 player && this.isTamer(player)) {
+			return false;
+		}
+		return true;
+	}
+
+	/** 该玩家是否已经驾驭了无视鬼，避免打自己人。 */
+	private boolean isTamer(class_1657 player) {
+		try {
+			var api = he.ExistenceOrNothingness.tameable();
+			return api != null && api.hasTamedGhost(player, he.ExistenceOrNothingness.WUSHI_GHOST);
+		} catch (Throwable t) {
+			return false;
+		}
+	}
+
+	@Override
+	public boolean shouldAttackPlayer(class_1657 player) {
+		return isValidTarget(player);
+	}
+}

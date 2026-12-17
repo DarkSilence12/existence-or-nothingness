@@ -1,0 +1,6 @@
+{
+	"parent": "minecraft:item/generated",
+	"textures": {
+		"layer0": "existence_or_nothingness:item/wuwo_ghost"
+	}
+}
