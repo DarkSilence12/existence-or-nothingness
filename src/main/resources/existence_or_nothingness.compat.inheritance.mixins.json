@@ -1,0 +1,13 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "he.compat.inheritance",
+  "compatibilityLevel": "JAVA_17",
+  "mixins": [
+    "GuiMuInheritanceGuardMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  },
+  "refmap": "existence_or_nothingness-refmap.json"
+}

@@ -1,0 +1,30 @@
+MIT License (Source Code Only / 仅源代码)
+
+Copyright (c) 2026 长河 (ChangHe)
+
+This MIT License applies ONLY to the source code of this project
+(e.g. source files marked with @license MIT / .java source files).
+All other content and assets, including but not limited to models (.geo.json),
+animations, textures, entity models, building structures (.nbt), preset
+buildings and any other non-code assets, are NOT licensed under MIT and are
+provided under "All Rights Reserved" — see LICENSE-ASSETS.
+本 MIT 许可仅适用于本项目的源代码；除源代码外的美术与内容资产不适用 MIT，
+均为 All Rights Reserved，详见 LICENSE-ASSETS。
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

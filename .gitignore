@@ -1,0 +1,27 @@
+# Gradle / build output
+build/
+run/
+run-server/
+.gradle/
+.gradle-home/
+out/
+bin/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# Logs & temp
+*.log
+.tmp*
+*.javap.txt
+javac.*.args
+tools/__pycache__/
+
+# Local / third-party / private working material (not part of the project)
+libs/*
+!libs/.gitkeep
+guiyu-reverse-work/
+backup/
+logs/

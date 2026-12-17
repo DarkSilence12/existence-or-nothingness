@@ -1,0 +1,14 @@
+{
+  "structures": [
+    {
+      "structure": "existence_or_nothingness:ritual_hall",
+      "weight": 1
+    }
+  ],
+  "placement": {
+    "salt": 20261113,
+    "spacing": 48,
+    "separation": 16,
+    "type": "minecraft:random_spread"
+  }
+}

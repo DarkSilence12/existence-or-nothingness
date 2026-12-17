@@ -1,0 +1,65 @@
+LICENSE-ASSETS — 美术与内容资产许可声明 / Assets License Notice
+
+Copyright (c) 2026 长河 (ChangHe). All Rights Reserved. 保留所有权利。
+
+本文件适用于《存在与虚无》（Existence or Nothingness）项目中除源代码以外的
+全部美术资源与内容资产（以下简称“资产”）。源代码（例如带有 @license MIT 的
+.java 源码文件）适用工程根目录的 MIT LICENSE；本文件不适用于源代码，但适用于
+所有非代码资产。
+
+一、适用范围（包括但不限于）
+  - 建模、GeckoLib 模型、Geo 文件（.geo.json）
+  - 动画与动画文件（.animation.json 等）
+  - 贴图、材质、图标、粒子图、渲染着色器与视觉资源
+  - 物品模型、方块模型、实体模型与渲染相关资源
+  - 建筑结构文件（.nbt）、预置建筑、地牢/地块/场景布局与生成结构
+  - 音效、音频、文本、设定文档、界面文案与其他非代码创作内容
+  - 项目中任何未明确标注为适用 MIT 的内容资产
+
+二、权利声明
+上述资产的全部著作权及相关权利均为作者 长河 (ChangHe) 所有，保留所有权利
+（All Rights Reserved），不采用任何开源许可，也不授予任何默认使用许可。
+未经作者明确、事先、书面的授权，任何个人或组织不得以任何方式：
+  - 引用、摘取、嵌入或链接使用上述资产；
+  - 复制、下载后复用、二次分发、转售或公开发布上述资产；
+  - 修改、改编、重混、重制、提取或基于上述资产创作衍生物；
+  - 将上述资产用于其他模组、整合包、服务器、商业产品或公共作品；
+  - 以其他方式使用、传播或利用上述资产。
+
+三、第三方内容
+项目中如包含第三方依赖、API 存根或第三方提供的资源，其版权与许可归各自
+权利人所有，仍适用其各自的许可条款；本声明不改变第三方内容的原许可。
+
+四、说明
+本声明与 MIT LICENSE 相互补充：MIT 仅覆盖源代码；所有美术与内容资产
+一律 All Rights Reserved。若需获取资产使用授权，请联系作者 长河 (ChangHe)。
+
+---
+
+LICENSE-ASSETS — English Notice
+
+Copyright (c) 2026 ChangHe (长河). All Rights Reserved.
+
+This notice applies to all artistic and content assets of the
+"Existence or Nothingness" project other than source code, including but not
+limited to: models, GeckoLib models, .geo.json files, animations and
+.animation.json files, textures, materials, icons, particles, shaders and
+visual resources, item/block/entity models, building structures (.nbt), preset
+buildings, dungeon/plot/scene layouts, sounds/audio, text, documentation, UI
+copy, and any other non-code assets.
+
+The source code of this project (e.g. .java source files marked with
+@license MIT) is licensed under the MIT License in the root LICENSE file.
+This notice does NOT apply to source code; it applies to all non-code assets.
+
+All rights in the assets are owned by ChangHe (长河) and are reserved.
+No license is granted to any person or organization to use, reference, copy,
+modify, adapt, remix, redistribute, sublicense, sell, publish, or otherwise
+exploit any asset, in whole or in part, without the author's prior express
+written permission. Unauthorized use, copying, modification, or redistribution
+of any asset is strictly prohibited.
+
+Third-party dependencies, API stubs, or third-party resources remain under
+their respective licenses and are not affected by this notice.
+
+For asset licensing inquiries, please contact the author ChangHe (长河).
