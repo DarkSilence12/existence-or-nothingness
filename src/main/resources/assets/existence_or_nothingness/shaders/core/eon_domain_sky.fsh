@@ -11,6 +11,8 @@
 //          没有圆心、没有径向环/放射刻度、没有旋转结构 → 不再是「贴在屏幕上的法阵 / 漩涡」；
 //          法阵只由世界空间「天空法阵」那唯一一套承担。
 //          域外日食天幕（eclipse=1）保持 r18c 深墨云 + 暗琥珀地平余晖的既有观感不变。
+// 1.20.102：全维度天幕底改色为与地面法阵（eon_domain_ground.fsh）同一组黑金 / 暗琥珀配色，
+//          并改 α=1.0 完全遮住原版天空（旧版 0.90 会透出白昼蓝，画面偏冷灰蓝）。
 in vec2 vUv;
 in vec4 vCol;
 out vec4 fragColor;
@@ -59,12 +61,16 @@ void main() {
     float radial = 1.0 - smoothstep(0.20, 0.95, rc);
 
     // ---- 全维度天幕底（eclipse = 0）----
-    // 低对比墨色：深墨 → 越靠地平线下越暖的暗琥珀；只有缓慢漂移的云纹强弱，没有亮点、没有亮环。
+    // 1.20.102：黑金 / 暗琥珀，与 eon_domain_ground.fsh 法阵同一组配色：
+    //   墨黑底 → 暗琥珀（floorC）、云脊暖金（gold / goldHot）、贴地平线暗琥珀余晖（波前暖色）。
+    //   去掉偏冷/偏蓝紫的墨色，α 改 1.0 不再透出原版蓝天；仍只有缓慢漂移的云纹，没有亮点、没有亮环。
     float dimY = smoothstep(0.30, -0.85, p.y);
-    vec3 dimInk = mix(vec3(0.024, 0.018, 0.022), vec3(0.062, 0.036, 0.019), dimY);
+    vec3 dimInk = mix(vec3(0.022, 0.016, 0.017), vec3(0.095, 0.058, 0.026), dimY);
     dimInk *= 0.78 + 0.44 * clouds;
-    float dimHz = smoothstep(0.20, -0.95, p.y);                 // 贴地平线的一点暗琥珀余晖
-    vec3 dimCol = dimInk + vec3(0.046, 0.027, 0.011) * dimHz * (0.55 + 0.45 * sin(t * 0.22));
+    float dimRidge = smoothstep(0.45, 0.68, clouds) * (1.0 - smoothstep(0.68, 0.90, clouds));
+    dimInk += vec3(0.88, 0.60, 0.25) * dimRidge * 0.16;
+    float dimHz = smoothstep(0.20, -0.95, p.y);                 // 贴地平线的暗琥珀余晖（法阵波前暖色）
+    vec3 dimCol = dimInk + vec3(0.90, 0.66, 0.34) * dimHz * (0.08 + 0.05 * sin(t * 0.22));
 
     // ---- 域外日食天幕（eclipse = 1）：r18c 既有观感（墨云 + 暗琥珀地平辉，无屏幕巨环）----
     vec3 inkOut = mix(vec3(0.030, 0.021, 0.028), vec3(0.230, 0.105, 0.035), smoothstep(0.30, 0.92, c2) * 0.88);
@@ -83,7 +89,7 @@ void main() {
     //          域外分支原本就乘 (1-eclipse) 不用它 → 现在整份 shader 不再有屏幕居中的环。
     vec3 glowE = gold * (edgeGold * 0.22 * breath * radial + hzBand * 0.12 + eclHz * 0.24) * reveal;
 
-    float a = mix(0.90, 0.972, eclipse) * smoothstep(0.0, 0.20, U_Open);
+    float a = mix(1.0, 0.972, eclipse) * smoothstep(0.0, 0.20, U_Open);   // 1.20.102：全维度 α 0.90 → 1.0（不透原版天空）
     float dn = hash21(gl_FragCoord.xy + fract(t) * 19.0) - 0.5;
     vec3 rgbDim = dimCol * a;
     vec3 rgbEcl = clamp(inkOut * a + max(glowE, 0.0), 0.0, 1.0);
