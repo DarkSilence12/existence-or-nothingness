@@ -960,8 +960,8 @@ public final class GodDomainVfx {
 	 * 全维度天幕 · 天空层（1.20.63 第 19 轮）。
 	 *
 	 * <p>由 {@link DomainRender} 在 {@code WorldRenderEvents.AFTER_SETUP} 调用 —— 此刻原版已经清屏并画完天空，
-	 * 地形 / 实体 / 粒子 / 云还没画。这里关深度测试铺一张整屏天幕 quad（不改深度缓冲），
-	 * 随后地形与实体照常画在上面 → 天幕永远只在「天空像素」里露出来，世界完整可见。</p>
+	 * 地形 / 实体 / 粒子 / 云还没画。这里关深度测试画世界空间天幕球壳（不改深度缓冲，1.20.103 起不再用
+	 * 屏幕空间 quad），随后地形与实体照常画在上面 → 天幕永远只在「天空像素」里露出来，世界完整可见。</p>
 	 *
 	 * <p>只对「身处全维度天幕之内」（本地神的随身域球内）的玩家生效；域外旁观者不画。</p>
 	 */
@@ -1012,9 +1012,6 @@ public final class GodDomainVfx {
 		if (!inside) {
 			return;
 		}
-		int fbW = Math.max(1, client.getWindow().getFramebufferWidth());
-		int fbH = Math.max(1, client.getWindow().getFramebufferHeight());
-		float asp = Math.max(1.0f, Math.min(2.6f, (float) fbW / (float) fbH));
 		int openByte = Math.max(0, Math.min(255, Math.round(openT * 255f)));
 		if (openByte <= 0) {
 			return;
@@ -1031,7 +1028,11 @@ public final class GodDomainVfx {
 			RenderSystem.disableDepthTest();
 			RenderSystem.depthMask(false);
 			RenderSystem.disableCull();
-			drawSkyQuad(asp, tHi, tLo, openByte, 255);
+			// 1.20.103：世界空间天幕球壳（世界方向锚定 + 自行漂移，不再锁屏随视角移动）
+			if (!prepareWorldMatrices(context)) {
+				return;
+			}
+			drawSkyDome(time, openByte, 255);
 			// 1.20.65：世界空间「天空法阵」—— 悬在神域拥有者头顶正上方（AFTER_SETUP 天空层：仍关深度、不写深度 → 之后地形/建筑正常遮挡）
 			drawSkyArray(context, ownerX, ownerY, ownerZ, cam, time, tHi, tLo);
 		} catch (Throwable t) {
@@ -1051,19 +1052,53 @@ public final class GodDomainVfx {
 		}
 	}
 
-	/** 整屏天幕 quad：Position 直接写 NDC（sky vsh 不用矩阵），z=0（调用方关深度测试，纯背景层）。 */
-	private static void drawSkyQuad(float asp, int tHi, int tLo, int openByte, int styleByte) {
+	private static final int SKY_DOME_RINGS = 24;
+	private static final int SKY_DOME_SEGS = 48;
+	private static final float SKY_DOME_RADIUS = 32.0f;
+
+	/**
+	 * 1.20.103：世界空间天幕球壳（整球环绕相机，半径 32；调用方已关深度测试 / 关剔除 / depthMask(false)）。
+	 *
+	 * <p>顶点直接写相机相对的世界方向（不预乘 XFORM），由 {@code eon_domain_sky.vsh} 用
+	 * {@code ProjMat * ModelViewMat * Position} 投影（ModelViewMat = XFORM 视图旋转），
+	 * 片元里的 vDir 即世界方向：转视角时云纹留在世界方向上（不锁屏跟随视角），随时间自行漂移；
+	 * 天幕只在天空像素露出，随后地形/建筑/实体照常画在上面。</p>
+	 */
+	private static void drawSkyDome(float time, int openByte, int styleByte) {
 		useProgram(GodDomainShaders::sky);
 		blendPremult();
 		Batch bb = beginTri();
-		// 1.20.63 第 19 轮：天空层由调用方关深度测试铺底（NDC z=0），不再依赖深度缓冲里有什么。
-		vtxNdc(bb, -1f, -1f, 0f, -asp, -1f, tHi, tLo, openByte, styleByte);
-		vtxNdc(bb, 1f, -1f, 0f, asp, -1f, tHi, tLo, openByte, styleByte);
-		vtxNdc(bb, 1f, 1f, 0f, asp, 1f, tHi, tLo, openByte, styleByte);
-		vtxNdc(bb, -1f, -1f, 0f, -asp, -1f, tHi, tLo, openByte, styleByte);
-		vtxNdc(bb, 1f, 1f, 0f, asp, 1f, tHi, tLo, openByte, styleByte);
-		vtxNdc(bb, -1f, 1f, 0f, -asp, 1f, tHi, tLo, openByte, styleByte);
-		drawTri(GodDomainShaders::sky);
+		float cb = openByte / 255f;
+		float ca = styleByte / 255f;
+		float radius = SKY_DOME_RADIUS;
+		for (int iy = 0; iy < SKY_DOME_RINGS; iy++) {
+			float lat0 = -0.5f * (float) Math.PI + (float) Math.PI * iy / SKY_DOME_RINGS;
+			float lat1 = -0.5f * (float) Math.PI + (float) Math.PI * (iy + 1) / SKY_DOME_RINGS;
+			float y0 = (float) Math.sin(lat0) * radius;
+			float c0 = (float) Math.cos(lat0) * radius;
+			float y1 = (float) Math.sin(lat1) * radius;
+			float c1 = (float) Math.cos(lat1) * radius;
+			for (int ix = 0; ix < SKY_DOME_SEGS; ix++) {
+				float lon0 = 2.0f * (float) Math.PI * ix / SKY_DOME_SEGS;
+				float lon1 = 2.0f * (float) Math.PI * (ix + 1) / SKY_DOME_SEGS;
+				float ca0 = (float) Math.cos(lon0);
+				float sa0 = (float) Math.sin(lon0);
+				float ca1 = (float) Math.cos(lon1);
+				float sa1 = (float) Math.sin(lon1);
+				float x00 = c0 * ca0, z00 = c0 * sa0;
+				float x01 = c0 * ca1, z01 = c0 * sa1;
+				float x10 = c1 * ca0, z10 = c1 * sa0;
+				float x11 = c1 * ca1, z11 = c1 * sa1;
+				// UV0.x 传完整浮点时间（Color 的 8+8 位旧编码只有 16s 周期）；Color.b/a = open/style 字节
+				bb.add(x00, y0, z00, time, 0f, 0f, 0f, cb, ca);
+				bb.add(x10, y1, z10, time, 0f, 0f, 0f, cb, ca);
+				bb.add(x11, y1, z11, time, 0f, 0f, 0f, cb, ca);
+				bb.add(x00, y0, z00, time, 0f, 0f, 0f, cb, ca);
+				bb.add(x11, y1, z11, time, 0f, 0f, 0f, cb, ca);
+				bb.add(x01, y0, z01, time, 0f, 0f, 0f, cb, ca);
+			}
+		}
+		drawTriView(GodDomainShaders::sky);
 	}
 
 	// ------------------------------------------------------------------
@@ -1320,8 +1355,17 @@ public final class GodDomainVfx {
 		bb.add(x, y, z, u, v, r / 255f, g / 255f, b / 255f, a / 255f);
 	}
 
-	/** 把当前批画出去：绑定我们的程序 + VAO/VBO，直传矩阵 uniform，glDrawArrays。 */
+	/** 把当前批画出去：绑定我们的程序 + VAO/VBO，直传矩阵 uniform（ModelViewMat=单位阵，顶点已预乘 XFORM），glDrawArrays。 */
 	private static void drawTri(Supplier<ShaderProgram> sup) {
+		drawTriInternal(sup, false);
+	}
+
+	/** 1.20.103：世界方向顶点直传（ModelViewMat = XFORM 视图旋转，不预乘顶点），世界空间天幕球壳用。 */
+	private static void drawTriView(Supplier<ShaderProgram> sup) {
+		drawTriInternal(sup, true);
+	}
+
+	private static void drawTriInternal(Supplier<ShaderProgram> sup, boolean useViewMatrix) {
 		Batch bb = BATCH;
 		if (bb.n == 0) {
 			return;
@@ -1336,9 +1380,10 @@ public final class GodDomainVfx {
 // 几何/矩阵落到别人的程序里 → 整屏黑/画面抽风）。之前只在 useProgram() 里清，且生产反射失效形同空操作。
 		GodDomainShaders.forceBind();
 		prog.bind();
-		// 2) 矩阵 uniform 我们自己传：ModelViewMat = 单位阵（顶点已在 Java 侧乘过 XFORM），ProjMat = 当前投影
+		// 2) 矩阵 uniform 我们自己传：默认 ModelViewMat = 单位阵（顶点已在 Java 侧乘过 XFORM），
+		//    世界方向顶点（天幕球壳）则传 XFORM，由 shader 自己做 ModelViewMat * Position。
 		if (prog.modelViewMat != null && prog.modelViewMat.getLocation() != -1) {
-			prog.modelViewMat.set(XFORM_ID);
+			prog.modelViewMat.set(useViewMatrix ? XFORM : XFORM_ID);
 			prog.modelViewMat.upload();
 		}
 		if (prog.projectionMat != null && prog.projectionMat.getLocation() != -1) {
