@@ -105,6 +105,22 @@ public final class GodDomainShape {
 		return RADIAL[i0] + (RADIAL[i1] - RADIAL[i0]) * t;
 	}
 
+	/** 径向表的一份拷贝（只读用途：测试 / 诊断 / ASCII 预览）。 */
+	public static float[] radialProfile() {
+		float[] copy = new float[RADIAL.length];
+		System.arraycopy(RADIAL, 0, copy, 0, RADIAL.length);
+		return copy;
+	}
+
+	/** 位图里第 (x, y) 格是不是实心；越界算空。 */
+	public static boolean inside(int x, int y) {
+		if (x < 0 || y < 0 || x >= SIZE || y >= SIZE) {
+			return false;
+		}
+		int idx = y * SIZE + x;
+		return (MASK[idx >> 3] & (1 << (idx & 7))) != 0;
+	}
+
 	// ------------------------------------------------------------------
 	// 生成
 	// ------------------------------------------------------------------

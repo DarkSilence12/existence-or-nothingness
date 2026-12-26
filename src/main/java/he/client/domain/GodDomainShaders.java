@@ -1,11 +1,14 @@
 package he.client.domain;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import he.ExistenceOrNothingness;
 import he.client.ShaderCompat;
 import net.fabricmc.fabric.api.client.rendering.v1.CoreShaderRegistrationCallback;
+import net.minecraft.client.gl.GlUniform;
 import net.minecraft.client.gl.ShaderProgram;
 import net.minecraft.client.render.VertexFormats;
 import net.minecraft.util.Identifier;
+import org.joml.Matrix4f;
 
 /**
  * 神域专属 GLSL 着色器（1.20.1 core shader）的注册与取值。
@@ -374,5 +377,51 @@ public final class GodDomainShaders {
 	public static void reset() {
 		loggedMissing = false;
 		loggedBroken = false;
+	}
+
+	// ------------------------------------------------------------------
+	// uniform 工具（名字对不上 / 程序没加载都不抛，静默跳过）
+	// ------------------------------------------------------------------
+
+	public static void setMat(ShaderProgram program, String name, Matrix4f value) {
+		GlUniform u = uniform(program, name);
+		if (u != null) {
+			u.set(value);
+		}
+	}
+
+	public static void set1(ShaderProgram program, String name, float v) {
+		GlUniform u = uniform(program, name);
+		if (u != null) {
+			u.set(v);
+		}
+	}
+
+	public static void set3(ShaderProgram program, String name, float x, float y, float z) {
+		GlUniform u = uniform(program, name);
+		if (u != null) {
+			u.set(x, y, z);
+		}
+	}
+
+	private static GlUniform uniform(ShaderProgram program, String name) {
+		if (program == null) {
+			return null;
+		}
+		try {
+			return program.getUniform(name);
+		} catch (Throwable t) {
+			return null;
+		}
+	}
+
+	/** 给 RenderSystem.setShader(Supplier) 用的空安全取法。 */
+	public static ShaderProgram orNull(ShaderProgram p) {
+		return p;
+	}
+
+	/** 调试用：强制刷新 RenderSystem 的 shader 绑定（避免编译器优化未使用告警）。 */
+	public static void noop() {
+		RenderSystem.getShader();
 	}
 }

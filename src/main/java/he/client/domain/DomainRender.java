@@ -11,10 +11,11 @@ import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.render.Camera;
 import net.minecraft.client.render.FogShape;
 import net.minecraft.client.world.ClientWorld;
+import net.minecraft.particle.DustParticleEffect;
 import net.minecraft.sound.SoundEvents;
-import net.minecraft.util.Identifier;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
+import org.joml.Vector3f;
 
 import java.util.List;
 import java.util.Locale;
@@ -41,7 +42,7 @@ import java.util.Locale;
  *   <li>{@link #afterSetup}：域内把雾压成暗琥珀黑，远处地形化进墨里；</li>
  *   <li>{@link #last}：调 {@link GodDomainVfx#render} 画整套神域（含屏幕后处理），
  *       每帧由 {@link GodDomainVfx} 自己备份 / 还原渲染状态；</li>
- *   <li>{@link #tick}：驱动 {@link DomainClientState}（网络包插值）、开合音效；</li>
+ *   <li>{@link #tick}：驱动 {@link DomainClientState}（网络包插值）、开合音效、少量原版金尘粒子；</li>
  *   <li>{@link #debugLog}：每 5 秒一条诊断行（含 guiyu 快照只读探针，方便核对有没有双画）。</li>
  * </ul>
  *
@@ -73,9 +74,9 @@ public final class DomainRender {
 	 */
 	private static final float FOG_INNER_FRACTION = 0.68f;
 
-	/** smfs 黑域效果 ID（注册表键；没装本体时查不到对象，返回 null）。 */
-	private static final Identifier SMFS_BLACK_DOMAIN = new Identifier("smfs", "black_ghost_domain");
-	private static final Identifier SMFS_BLACK_DOMAIN_TARGET = new Identifier("smfs", "black_ghost_domain_target");
+	private static final float GOLD_R = 1.00f;
+	private static final float GOLD_G = 0.74f;
+	private static final float GOLD_B = 0.30f;
 
 	private static float lastStrength;
 	private static long lastErrorAt;
@@ -163,6 +164,16 @@ public final class DomainRender {
 		he.compat.GuiyuDomainRenderProbe.reset();
 	}
 
+	/** 诊断用：1.20.61 起画面恒由本模组自绘（不再让位给 guiyu）。 */
+	public static boolean ownershipDelegated() {
+		return false;
+	}
+
+	/** 诊断用：当前渲染口径的一句话说明。 */
+	public static String ownershipReasonText() {
+		return "神域渲染：自绘着色器管线";
+	}
+
 	/**
 	 * 渲染调试开关 {@code -Deon.domain.selfrender}：
 	 * {@code auto} / {@code self}（默认，自绘）、{@code off}（不画）、{@code guiyu}（旧口径，本模组不画留给 guiyu 试画）。
@@ -205,7 +216,7 @@ public final class DomainRender {
 	}
 
 	// ------------------------------------------------------------------
-	// 每 tick：状态 + 音效
+	// 每 tick：状态 + 音效 + 少量原版金尘
 	// ------------------------------------------------------------------
 
 	private static void tick(MinecraftClient client) {
@@ -234,6 +245,43 @@ public final class DomainRender {
 		lastStrength = strength;
 		if (strength <= 0.05f || !selfDrawEnabled()) {
 			return;
+		}
+		// 1.20.62：停用原版 DustParticle 补充金尘——它按 scale 生成 2~3 格的巨大柔边片，
+		// 且被域内暗琥珀雾染成近黑、还写深度，会挡住自绘穹顶（竖黑条的根因）。
+		// 金烬粒子改由 GodDomainVfx 的 soft 着色器自绘（圆点 billboard，不写深度）。
+	}
+
+	/** 少量原版金尘作为「自绘金烬」之外的补充（自绘粒子在 {@link GodDomainVfx} 里）。 */
+	private static void spawnDust(ClientWorld world, ClientPlayerEntity player, float strength) {
+		Vec3d eye = player.getEyePos();
+		List<DomainClientState.Center> centers = DomainClientState.visible(world, eye);
+		if (centers.isEmpty()) {
+			return;
+		}
+		DomainClientState.Center center = centers.get(0);
+		double radius = center.visualRadius();
+		double distance = Math.sqrt(center.squaredDistanceTo(eye));
+		if (distance > radius * 2.5 + 32.0) {
+			return;
+		}
+		int count = MathHelper.clamp(Math.round(strength * 3.0f), 1, 3);
+		for (int i = 0; i < count; i++) {
+			double theta = world.random.nextDouble() * Math.PI * 2.0;
+			double phi = Math.acos(2.0 * world.random.nextDouble() - 1.0);
+			double spread = 4.0 + world.random.nextDouble() * 14.0;
+			double sinPhi = Math.sin(phi);
+			double x = eye.x + sinPhi * Math.cos(theta) * spread;
+			double y = eye.y + Math.cos(phi) * spread;
+			double z = eye.z + sinPhi * Math.sin(theta) * spread;
+			double dx = center.rx - x;
+			double dy = center.ry - y;
+			double dz = center.rz - z;
+			double length = Math.max(0.001, Math.sqrt(dx * dx + dy * dy + dz * dz));
+			double speed = 0.012 + world.random.nextDouble() * 0.010;
+			DustParticleEffect dust = new DustParticleEffect(
+					new Vector3f(GOLD_R, GOLD_G, GOLD_B), 0.7f + world.random.nextFloat() * 0.6f);
+			world.addParticle(dust, x, y, z,
+					dx / length * speed, dy / length * speed + 0.004, dz / length * speed);
 		}
 	}
 
@@ -413,6 +461,14 @@ public final class DomainRender {
 	private static int fogReassertHits;
 	private static int fogRescues;
 
+	public static int fogReassertHits() {
+		return fogReassertHits;
+	}
+
+	public static int fogRescues() {
+		return fogRescues;
+	}
+
 	/** 本帧的雾决定：立刻写入 RenderSystem，并记下来供 {@link #reassertFogOverride()} 在画地形前再写一次。 */
 	private static void applyFogOverride(FogShape shape, float r, float g, float b, float start, float end) {
 		fogAssertOn = true;
@@ -466,6 +522,17 @@ public final class DomainRender {
 					+ " curBefore=" + fmt3(curBefore[0]) + "," + fmt3(curBefore[1]) + "," + fmt3(curBefore[2])
 					+ " " + fmt1(csBefore) + "->" + fmt1(ceBefore));
 		}
+	}
+
+	/**
+	 * 域外还原「原版远景雾」（近似 {@code FogRenderer.updateFogColor} / {@code setupFog} 的晴朗口径）。
+	 *
+	 * <p>1.20.63：本地神挂着本体第 8 层鬼域效果时，本体每帧在 AFTER_SETUP 把雾压成 0.5→16 格的本体域雾；
+	 * 域内我们用暗琥珀雾覆盖它，域外则必须把它还原成原版远景雾，否则域外 70 格 / 高空俯视整片世界都是单色雾。</p>
+	 */
+	private static void neutralizeGodFog(MinecraftClient client, ClientWorld world, Vec3d cam, float tickDelta) {
+		float[] vf = vanillaFogParams(client, world, cam, tickDelta);
+		applyFogOverride(FogShape.CYLINDER, vf[0], vf[1], vf[2], vf[3], vf[4]);
 	}
 
 	/**
@@ -556,12 +623,12 @@ public final class DomainRender {
 		}
 		try {
 			net.minecraft.entity.effect.StatusEffect a = net.minecraft.registry.Registries.STATUS_EFFECT
-					.get(SMFS_BLACK_DOMAIN);
+					.get(new net.minecraft.util.Identifier("smfs", "black_ghost_domain"));
 			if (a != null && player.hasStatusEffect(a)) {
 				return true;
 			}
 			net.minecraft.entity.effect.StatusEffect b = net.minecraft.registry.Registries.STATUS_EFFECT
-					.get(SMFS_BLACK_DOMAIN_TARGET);
+					.get(new net.minecraft.util.Identifier("smfs", "black_ghost_domain_target"));
 			return b != null && player.hasStatusEffect(b);
 		} catch (Throwable t) {
 			return false;

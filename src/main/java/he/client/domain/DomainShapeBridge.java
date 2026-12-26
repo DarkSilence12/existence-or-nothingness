@@ -430,4 +430,13 @@ public final class DomainShapeBridge {
 		return active;
 	}
 
+	/** 累计发过几次 shape_upload（含撤回），诊断用。 */
+	public static int pushCount() {
+		return pushCount;
+	}
+
+	/** 最近一次上传 / 撤回的墙钟毫秒（诊断用）。 */
+	public static long lastPushAt() {
+		return lastPushAt;
+	}
 }

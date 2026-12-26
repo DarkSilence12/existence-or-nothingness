@@ -47,7 +47,7 @@ public final class DomainClientState {
 	/**
 	 * {@link #visible} 的复用返回列表（#20 P1-2）。
 	 *
-	 * <p>仅渲染线程顺序使用：调用方（{@code DomainRender} 帧路径）
+	 * <p>仅渲染线程顺序使用：两个调用方（{@code DomainRender.last} 每帧、{@code spawnDust} 每 tick）
 	 * 都不保留返回列表，下一次调用先 clear。size&gt;3 时返回的 subList 是本列表的视图，同样不跨调用保留。
 	 */
 	private static final List<Center> VISIBLE_SCRATCH = new ArrayList<>();
@@ -106,6 +106,11 @@ public final class DomainClientState {
 		 */
 		public double visualRadius() {
 			return radius;
+		}
+
+		/** 视觉浓度：几乎一开就看得见，不是慢慢从 0 淡进来。 */
+		public static float visibility() {
+			return 0.45f + 0.55f * strength;
 		}
 
 		public boolean contains(double x, double y, double z) {
@@ -279,6 +284,11 @@ public final class DomainClientState {
 		return list;
 	}
 
+	/** 相机是否在任意一座域里。 */
+	public static boolean inside(Vec3d camera, ClientWorld world) {
+		return containing(world, camera) != null;
+	}
+
 	/** 相机所在的那座域（不在任何域里返回 {@code null}）。 */
 	public static Center containing(ClientWorld world, Vec3d camera) {
 		if (world == null || strength <= 0.01f) {
@@ -338,6 +348,11 @@ public final class DomainClientState {
 
 	public static boolean fullDimension() {
 		return fullDimension;
+	}
+
+	/** 客户端已经没有任何域在生效。 */
+	public static boolean idle() {
+		return strength <= 0.01f && CENTERS.isEmpty();
 	}
 
 	public static void reset() {

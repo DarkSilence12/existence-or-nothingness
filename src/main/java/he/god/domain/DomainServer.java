@@ -11,7 +11,6 @@ import he.registry.ModEffects;
 import net.minecraft.block.BeaconBlock;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
-import net.minecraft.entity.effect.StatusEffect;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -22,10 +21,7 @@ import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.WeakHashMap;
 
 /**
  * 神域的服务端：算中心、发同步、挂五无、压鬼、收别人的域，并把随身域注册成真鬼域。
@@ -59,14 +55,6 @@ public final class DomainServer {
 	private static final int SYNC_INTERVAL = 5;
 	/** 钉住域的上限，和面板一致。 */
 	public static final int MAX_PINNED = 12;
-
-	/** centers() 单 tick 缓存：按服务器实例 + tick 区分，跨 tick 自然重建，不跨服残留。 */
-	private static MinecraftServer cachedServer;
-	private static long cachedTick = Long.MIN_VALUE;
-	private static List<DomainCenter> cachedCenters = List.of();
-
-	/** 维度名 → ServerWorld 索引，按服务器实例弱引用持有，避免跨服残留。 */
-	private static final Map<MinecraftServer, Map<String, ServerWorld>> WORLD_INDEX = new WeakHashMap<>();
 
 	/** 非神阶段：锚对账降频（那次对账要遍历所有世界的实体表，而"不是神"是长期状态）。 */
 	private static final int NON_GOD_ANCHOR_INTERVAL = 10;
@@ -427,15 +415,9 @@ public final class DomainServer {
 	 * <p>注意：<b>强度为 0 时也返回几何</b>，客户端要靠它把残余的域收干净。
 	 */
 	public static List<DomainCenter> centers(MinecraftServer server) {
-		if (server != null && server == cachedServer && server.getTicks() == cachedTick) {
-			return cachedCenters;
-		}
 		List<DomainCenter> list = new ArrayList<>();
 		if (server == null || GodStore.stage() != GodStore.STAGE_GOD || GodRoute.isEnding()) {
-			cachedServer = null;
-			cachedTick = Long.MIN_VALUE;
-			cachedCenters = List.of();
-			return cachedCenters;
+			return list;
 		}
 		int radius = DomainState.radius();
 		ServerPlayerEntity god = GodRoute.godPlayer(server);
@@ -465,10 +447,7 @@ public final class DomainServer {
 					GodStore.pinnedRadius(key, DomainState.beaconRadius()), true));
 			pinned++;
 		}
-		cachedServer = server;
-		cachedTick = server.getTicks();
-		cachedCenters = List.copyOf(list);
-		return cachedCenters;
+		return list;
 	}
 
 	/**
@@ -594,52 +573,33 @@ public final class DomainServer {
 		// 非神的鬼、玩家与其他生物的判定结果与 1.19.73 完全一致。
 		boolean godsGhost = (entity instanceof GhostEntity || entity instanceof GhostMasterEntity)
 				&& DomainSuppression.isGodsGhost(god, entity);
-		if (!godsGhost && GodStore.toggleOn(0) && needsApply(living, ModEffects.WUSHI_BLINDNESS, 9)) {
+		if (!godsGhost && GodStore.toggleOn(0)) {
 			living.addStatusEffect(new StatusEffectInstance(ModEffects.WUSHI_BLINDNESS, 60, 9,
 					false, false, false));
 		}
-		if (!godsGhost && GodStore.toggleOn(1) && needsApply(living, ModEffects.WUWEN_DEAFNESS, 9)) {
+		if (!godsGhost && GodStore.toggleOn(1)) {
 			living.addStatusEffect(new StatusEffectInstance(ModEffects.WUWEN_DEAFNESS, 60, 9,
 					false, false, false));
 		}
-		if (!godsGhost && GodStore.toggleOn(2) && needsApply(living, ModEffects.WUNIAN_THOUGHT_SEVERED, 0)) {
+		if (!godsGhost && GodStore.toggleOn(2)) {
 			living.addStatusEffect(new StatusEffectInstance(ModEffects.WUNIAN_THOUGHT_SEVERED, 60, 0,
 					false, false, false));
 		}
 		// 非白名单玩家：在神域里开不了鬼域、用不了鬼技能（我们自己的封印效果）
 		if (living instanceof ServerPlayerEntity player) {
-			if (!GodStore.playerAllowed(player.getUuid())
-					&& needsApply(player, ModEffects.WUNIAN_THOUGHT_SEVERED, 0)) {
+			if (!GodStore.playerAllowed(player.getUuid())) {
 				player.addStatusEffect(new StatusEffectInstance(ModEffects.WUNIAN_THOUGHT_SEVERED, 40, 0,
 						false, false, false));
 			}
 		}
 	}
 
-	/**
-	 * 效果存在性短路：实体已有同类型效果，且等级 ≥ 目标级、剩余时长 > 20 tick，则本次不再新建
-	 * {@link StatusEffectInstance}，避免刷新间隔内重复分配；阈值保证效果不会在刷新前断档。
-	 */
-	private static boolean needsApply(LivingEntity living, StatusEffect effect, int targetAmplifier) {
-		StatusEffectInstance existing = living.getStatusEffect(effect);
-		if (existing == null) {
-			return true;
-		}
-		return existing.getAmplifier() < targetAmplifier || existing.getDuration() <= 20;
-	}
-
 	private static ServerWorld worldOf(MinecraftServer server, String dim) {
-		if (server == null) {
-			return null;
-		}
-		Map<String, ServerWorld> index = WORLD_INDEX.get(server);
-		if (index == null) {
-			index = new HashMap<>();
-			for (ServerWorld world : server.getWorlds()) {
-				index.put(world.getRegistryKey().getValue().toString(), world);
+		for (ServerWorld world : server.getWorlds()) {
+			if (world.getRegistryKey().getValue().toString().equals(dim)) {
+				return world;
 			}
-			WORLD_INDEX.put(server, index);
 		}
-		return index.get(dim);
+		return null;
 	}
 }

@@ -35,8 +35,6 @@ final class GodDomainFallback {
 	/** 星形光带 / 符阵的分段：≥256，保证平滑无折线。 */
 	private static final int STAR_SEGS = 256;
 	private static final int DISK_SEGS = 128;
-	/** fallback 穹顶顶点表 scratch（15×97，每行 5 元素；每帧整体覆写，不跨帧保留）。 */
-	private static final double[][] FB_PTS = new double[15 * 97][5];
 
 	// 调色（0..255）
 	private static final int INK_R = 6, INK_G = 5, INK_B = 9;
@@ -69,7 +67,7 @@ final class GodDomainFallback {
 		buf.begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_COLOR);
 		int rings = 14;
 		int segs = 96;
-		double[][] pts = FB_PTS;
+		double[][] pts = new double[(rings + 1) * (segs + 1)][];
 		int k = 0;
 		for (int i = 0; i <= rings; i++) {
 			double v = (double) i / rings;
@@ -81,12 +79,7 @@ final class GodDomainFallback {
 				double dx = Math.cos(a) * cosE * rs * R;
 				double dz = Math.sin(a) * cosE * rs * R;
 				double dy = sinE * R;
-				double[] row = pts[k++];
-				row[0] = baseX + dx;
-				row[1] = baseY + dy;
-				row[2] = baseZ + dz;
-				row[3] = a;
-				row[4] = v;
+				pts[k++] = new double[]{baseX + dx, baseY + dy, baseZ + dz, a, v};
 			}
 		}
 		int stride = segs + 1;
@@ -406,6 +399,76 @@ final class GodDomainFallback {
 			buf.vertex(x11, y, z11).color(HOT_R, HOT_G, HOT_B, ai).next();
 			buf.vertex(x10, y, z10).color(GOLD_R, GOLD_G, GOLD_B, 0).next();
 		}
+	}
+
+	// ------------------------------------------------------------------
+	// 屏幕后处理（降级版）：暗角 + 边缘金晕
+	// ------------------------------------------------------------------
+
+	static void drawOverlay(int style, float k, float time) {
+		Tessellator tess = Tessellator.getInstance();
+		BufferBuilder buf = tess.getBuffer();
+		final int G = 10;
+		// 1) 暗角：中心透明 → 边缘深琥珀黑
+		RenderSystem.blendFunc(GlStateManager.SrcFactor.SRC_ALPHA, GlStateManager.DstFactor.ONE_MINUS_SRC_ALPHA);
+		buf.begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_COLOR);
+		boolean full = style == 2;
+		for (int i = 0; i < G; i++) {
+			for (int j = 0; j < G; j++) {
+				float x0 = -1f + 2f * i / G, x1 = -1f + 2f * (i + 1) / G;
+				float y0 = -1f + 2f * j / G, y1 = -1f + 2f * (j + 1) / G;
+				vigVertex(buf, x0, y0, style, k, full);
+				vigVertex(buf, x1, y0, style, k, full);
+				vigVertex(buf, x1, y1, style, k, full);
+				vigVertex(buf, x0, y0, style, k, full);
+				vigVertex(buf, x1, y1, style, k, full);
+				vigVertex(buf, x0, y1, style, k, full);
+			}
+		}
+		tess.draw();
+
+		// 2) 边缘金晕（加法）
+		RenderSystem.blendFunc(GlStateManager.SrcFactor.SRC_ALPHA, GlStateManager.DstFactor.ONE);
+		buf.begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_COLOR);
+		for (int i = 0; i < G; i++) {
+			for (int j = 0; j < G; j++) {
+				float x0 = -1f + 2f * i / G, x1 = -1f + 2f * (i + 1) / G;
+				float y0 = -1f + 2f * j / G, y1 = -1f + 2f * (j + 1) / G;
+				rimVertex(buf, x0, y0, k, full, time);
+				rimVertex(buf, x1, y0, k, full, time);
+				rimVertex(buf, x1, y1, k, full, time);
+				rimVertex(buf, x0, y0, k, full, time);
+				rimVertex(buf, x1, y1, k, full, time);
+				rimVertex(buf, x0, y1, k, full, time);
+			}
+		}
+		tess.draw();
+	}
+
+	private static float vigAlpha(float x, float y, int style, boolean full) {
+		float r = (float) Math.hypot(x, y * 0.84);
+		if (full) {
+			float v = clamp01((r - 0.10f) / 0.92f);
+			return (0.30f + 0.62f * v) * v * (2f - v) * 0.9f + 0.10f;
+		}
+		float v = clamp01((r - 0.34f) / 0.78f);
+		return 0.92f * v * v * (1.0f + 0.35f * v);
+	}
+
+	private static void vigVertex(BufferBuilder buf, float x, float y, int style, float k, boolean full) {
+		float a = clamp01(vigAlpha(x, y, style, full) * k);
+		buf.vertex(x, y, 0.0).color(9, 5, 2, Math.round(a * 255f)).next();
+	}
+
+	private static void rimVertex(BufferBuilder buf, float x, float y, float k, boolean full, float time) {
+		float r = (float) Math.hypot(x, y * 0.84);
+		float rim = (float) Math.pow(clamp01((r - 0.58f) / 0.62f), 1.7f);
+		float a = clamp01(rim * 0.30f * k * (full ? 1.3f : 1.0f));
+		float mixv = clamp01((x + 0.85f) / 1.7f);
+		int rr = Math.round(255 + (230 - 255) * mixv);
+		int gg = Math.round(173 + (76 - 173) * mixv);
+		int bb = Math.round(66 + (30 - 66) * mixv);
+		buf.vertex(x, y, 0.0).color(rr, gg, bb, Math.round(a * 255f)).next();
 	}
 
 	// ------------------------------------------------------------------

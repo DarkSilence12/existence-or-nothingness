@@ -3,10 +3,12 @@ package he.client.domain;
 import com.mojang.blaze3d.systems.RenderSystem;
 import he.client.domain.DomainClientState.Center;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
+import net.minecraft.block.BlockState;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.ShaderProgram;
 import net.minecraft.client.render.Camera;
 import net.minecraft.client.world.ClientWorld;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import org.joml.Matrix4f;
 
@@ -111,54 +113,12 @@ public final class GodDomainVfx {
 	private static final int SPHERE_RINGS = 32;
 	/** 1.20.68 信标域球壳：经线分段（与穹顶同 128 段；经度 0→1 首尾同顶点）。 */
 	private static final int SPHERE_SEGS = 128;
-	/** 穹顶静态几何表（仰角 sin/cos + 方位角 cos/sin/形状半径，与 R/基点无关，一次性预计算）。 */
-	private static final double[] DOME_SIN_E = new double[DOME_RINGS + 1];
-	private static final double[] DOME_COS_E = new double[DOME_RINGS + 1];
-	private static final double[] DOME_COS_A = new double[DOME_SEGS + 1];
-	private static final double[] DOME_SIN_A = new double[DOME_SEGS + 1];
-	private static final double[] DOME_RS = new double[DOME_SEGS + 1];
-	/** 穹顶顶点位置静态 scratch（维度固定；每次调用整体覆写，不跨调用保留）。 */
-	private static final float[] DOME_PX = new float[(DOME_RINGS + 1) * (DOME_SEGS + 1)];
-	private static final float[] DOME_PY = new float[(DOME_RINGS + 1) * (DOME_SEGS + 1)];
-	private static final float[] DOME_PZ = new float[(DOME_RINGS + 1) * (DOME_SEGS + 1)];
-	/** 球壳静态几何表（纬度 sin/cos + 方位角 cos/sin）。 */
-	private static final double[] SPHERE_SY = new double[SPHERE_RINGS + 1];
-	private static final double[] SPHERE_CR = new double[SPHERE_RINGS + 1];
-	private static final double[] SPHERE_COS_A = new double[SPHERE_SEGS + 1];
-	private static final double[] SPHERE_SIN_A = new double[SPHERE_SEGS + 1];
-	/** 球壳顶点位置静态 scratch。 */
-	private static final float[] SPHERE_PX = new float[(SPHERE_RINGS + 1) * (SPHERE_SEGS + 1)];
-	private static final float[] SPHERE_PY = new float[(SPHERE_RINGS + 1) * (SPHERE_SEGS + 1)];
-	private static final float[] SPHERE_PZ = new float[(SPHERE_RINGS + 1) * (SPHERE_SEGS + 1)];
-
-	static {
-		for (int i = 0; i <= DOME_RINGS; i++) {
-			double elev = ((double) i / DOME_RINGS) * (Math.PI * 0.5);
-			DOME_SIN_E[i] = Math.sin(elev);
-			DOME_COS_E[i] = Math.cos(elev);
-		}
-		for (int j = 0; j <= DOME_SEGS; j++) {
-			double ang = ((double) j / DOME_SEGS) * Math.PI * 2.0;
-			DOME_COS_A[j] = Math.cos(ang);
-			DOME_SIN_A[j] = Math.sin(ang);
-			DOME_RS[j] = GodDomainShape.radialAt(ang);
-		}
-		for (int i = 0; i <= SPHERE_RINGS; i++) {
-			double vv = (double) i / SPHERE_RINGS;
-			double lat = (vv - 0.5) * Math.PI;
-			SPHERE_SY[i] = Math.sin(lat);
-			SPHERE_CR[i] = Math.cos(lat);
-		}
-		for (int j = 0; j <= SPHERE_SEGS; j++) {
-			double ang = ((double) j / SPHERE_SEGS) * Math.PI * 2.0;
-			SPHERE_COS_A[j] = Math.cos(ang);
-			SPHERE_SIN_A[j] = Math.sin(ang);
-		}
-	}
 	/** 地面法阵网格（每边格数）。 */
 	private static final int GROUND_N = 40;
 	/** 地面法阵外延（×交圆半径）。 */
 	private static final float GROUND_EXT = 1.16f;
+	/** 1.20.72：贴地判定向下扫描的最大格数（超过则视为无地面交面 → 悬空闭合球壳）。 */
+	private static final int GROUND_SCAN = 32;
 	/**
 	 * 地面法阵相对脚底（= 所踩方块顶面，baseY）的抬升量（1.20.64）。
 	 *
@@ -315,8 +275,13 @@ public final class GodDomainVfx {
 	private static boolean fadeSky;
 	/** 1.20.68：关域倒放期间沿用最后一座域的类型（true = 信标域 → 继续画闭合球壳退场，不突然换成半球+平底）。 */
 	private static boolean fadePinned;
-	/** 1.20.72 诊断日志节拍计数器（FADE 跟随）。 */
+	/** 1.20.72 诊断：最近一帧随身域的贴地判定 {地面 y, 交圆半径 sealR, 是否贴地 0/1}，供 selftest 探针读取。 */
+	private static double dbgGroundY = Double.NaN;
+	private static double dbgSealR;
+	private static boolean dbgGrounded;
+	/** 1.20.72 诊断日志节拍计数器（FADE 跟随 / SHELL 贴地判定各一支）。 */
 	private static int dbgFadeTick;
+	private static int dbgShellTick;
 	/** 本帧的顶点模式：true = 顶点已在 Java 端乘过视图矩阵（shader 的 ModelViewMat 为单位阵）。 */
 	private static boolean preMv;
 	/** 1.20.65 诊断：最近一帧「天空法阵」世界锚点 (x, y+SKY_ARRAY_HEIGHT, z) 与展开进度 P（-1 = 本帧天空层未跑；0 = 天幕在但法阵未展开；>0 = 已画）。 */
@@ -326,6 +291,11 @@ public final class GodDomainVfx {
 	/** 1.20.65 诊断（只读，供实机验证/回归探针）：{锚点 x, 锚点 y, 锚点 z, 展开进度 P}。 */
 	public static double[] skyArrayDebug() {
 		return new double[]{dbgSkyAx, dbgSkyAy, dbgSkyAz, dbgSkyP};
+	}
+
+	/** 1.20.72 诊断（只读，供 selftest 截图核对贴地/悬空）：{地面 y, 交圆半径 sealR, 是否贴地 0/1}。 */
+	public static double[] groundSealDebug() {
+		return new double[]{dbgGroundY, dbgSealR, dbgGrounded ? 1.0 : 0.0};
 	}
 
 	private GodDomainVfx() {
@@ -378,6 +348,14 @@ public final class GodDomainVfx {
 	/** 幕 3 · 收束成型：0→1（openT ACT3_START → 1；星芒/日冕/天顶金环/金烬/暗角/雾/法阵终亮）。 */
 	public static float act3(float t) {
 		return easeOutCubic((t - ACT3_START) / (1f - ACT3_START));
+	}
+
+	public static float act1Now() {
+		return act1(openT);
+	}
+
+	public static float act2Now() {
+		return act2(openT);
 	}
 
 	public static float act3Now() {
@@ -854,20 +832,28 @@ public final class GodDomainVfx {
 		}
 		useProgram(GodDomainShaders::dome);
 		blendPremult();
+		double[] sinE = new double[DOME_RINGS + 1];
+		double[] cosE = new double[DOME_RINGS + 1];
+		for (int i = 0; i <= DOME_RINGS; i++) {
+			double elev = ((double) i / DOME_RINGS) * (Math.PI * 0.5);
+			sinE[i] = Math.sin(elev);
+			cosE[i] = Math.cos(elev);
+		}
 		// 先把每环顶点位置算好（相机相对坐标），再按格发射两个三角形
-		float[] px = DOME_PX;
-		float[] py = DOME_PY;
-		float[] pz = DOME_PZ;
+		float[] px = new float[(DOME_RINGS + 1) * (DOME_SEGS + 1)];
+		float[] py = new float[(DOME_RINGS + 1) * (DOME_SEGS + 1)];
+		float[] pz = new float[(DOME_RINGS + 1) * (DOME_SEGS + 1)];
 		double Rgeo = R;
 		for (int i = 0; i <= DOME_RINGS; i++) {
-			double yy = DOME_SIN_E[i] * Rgeo;
-			double rad = DOME_COS_E[i] * Rgeo;
+			double yy = sinE[i] * Rgeo;
+			double rad = cosE[i] * Rgeo;
 			for (int j = 0; j <= DOME_SEGS; j++) {
-				double rs = DOME_RS[j];
+				double ang = ((double) j / DOME_SEGS) * Math.PI * 2.0;
+				double rs = GodDomainShape.radialAt(ang);
 				int k = i * (DOME_SEGS + 1) + j;
-				px[k] = (float) (baseX + DOME_COS_A[j] * rad * rs);
+				px[k] = (float) (baseX + Math.cos(ang) * rad * rs);
 				py[k] = (float) (baseY + yy);
-				pz[k] = (float) (baseZ + DOME_SIN_A[j] * rad * rs);
+				pz[k] = (float) (baseZ + Math.sin(ang) * rad * rs);
 			}
 		}
 		// r17: 整个穹顶一次性装进自绘顶点批（自己的 VBO，绕开 Tessellator/Sodium 顶点写入内联 bug）
@@ -915,17 +901,20 @@ public final class GodDomainVfx {
 		blendPremult();
 		int rings = SPHERE_RINGS;
 		int segs = SPHERE_SEGS;
-		float[] px = SPHERE_PX;
-		float[] py = SPHERE_PY;
-		float[] pz = SPHERE_PZ;
+		float[] px = new float[(rings + 1) * (segs + 1)];
+		float[] py = new float[(rings + 1) * (segs + 1)];
+		float[] pz = new float[(rings + 1) * (segs + 1)];
 		for (int i = 0; i <= rings; i++) {
-			double sy = SPHERE_SY[i];
-			double cr = SPHERE_CR[i];
+			double vv = (double) i / rings;                    // 0 = 南极, 0.5 = 赤道, 1 = 北极
+			double lat = (vv - 0.5) * Math.PI;
+			double sy = Math.sin(lat);
+			double cr = Math.cos(lat);
 			for (int j = 0; j <= segs; j++) {
+				double ang = ((double) j / segs) * Math.PI * 2.0;
 				int k = i * (segs + 1) + j;
-				px[k] = (float) (baseX + SPHERE_COS_A[j] * cr * R);
+				px[k] = (float) (baseX + Math.cos(ang) * cr * R);
 				py[k] = (float) (baseY + sy * R);
-				pz[k] = (float) (baseZ + SPHERE_SIN_A[j] * cr * R);
+				pz[k] = (float) (baseZ + Math.sin(ang) * cr * R);
 			}
 		}
 		Batch bb = beginTri();
@@ -1267,6 +1256,34 @@ public final class GodDomainVfx {
 		return new double[]{c.rx, c.ry, c.rz};
 	}
 
+	/**
+	 * 1.20.72：探测脚底投影所在方块的顶面高度（地面平面 y）。
+	 *
+	 * <p>从脚底 y 向下最多扫 {@link #GROUND_SCAN} 格，找到第一格非空气方块 → 返回其顶面（y + 1.0）；
+	 * 扫不到地面（高空 / 虚空 / 下方全空）返回 {@link Double#NaN}，调用方据此判「不贴地 → 闭合球壳」。
+	 * 液体视为非空气（与旧口径一致：浮在水面上时法阵贴水面）。</p>
+	 */
+	private static double probeGroundY(ClientWorld world, double x, double y, double z) {
+		if (world == null) {
+			return Double.NaN;
+		}
+		int gx = (int) Math.floor(x);
+		int gz = (int) Math.floor(z);
+		int gy = (int) Math.floor(y);
+		int bottom = world.getBottomY();
+		BlockPos.Mutable pos = new BlockPos.Mutable(gx, gy, gz);
+		int scanned = 0;
+		while (pos.getY() >= bottom && scanned <= GROUND_SCAN) {
+			BlockState st = world.getBlockState(pos);
+			if (!st.isAir()) {
+				return pos.getY() + 1.0;
+			}
+			pos.setY(pos.getY() - 1);
+			scanned++;
+		}
+		return Double.NaN;
+	}
+
 	// ------------------------------------------------------------------
 	// 降级路径汇总
 	// ------------------------------------------------------------------
@@ -1342,11 +1359,6 @@ public final class GodDomainVfx {
 	private static int eonVao = -1;
 	private static int eonVbo = -1;
 	private static java.nio.FloatBuffer eonVbuf;
-	/** attribute location 按 glRef 缓存（-2 = 未解析哨兵；location 合法可为 -1）。 */
-	private static int eonGlRef = -1;
-	private static int eonLp = -2;
-	private static int eonLu = -2;
-	private static int eonLc = -2;
 
 	private static void useProgram(Supplier<ShaderProgram> s) {
 		GodDomainShaders.forceBind();
@@ -1413,20 +1425,9 @@ public final class GodDomainVfx {
 		org.lwjgl.opengl.GL15.glBindBuffer(org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER, eonVbo);
 		org.lwjgl.opengl.GL15.glBufferData(org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER, eonVbuf, org.lwjgl.opengl.GL15.GL_STREAM_DRAW);
 		int glRef = prog.getGlRef();
-		int lp, lu, lc;
-		if (glRef == eonGlRef && eonLp != -2) {
-			lp = eonLp;
-			lu = eonLu;
-			lc = eonLc;
-		} else {
-			lp = org.lwjgl.opengl.GL20.glGetAttribLocation(glRef, "Position");
-			lu = org.lwjgl.opengl.GL20.glGetAttribLocation(glRef, "UV0");
-			lc = org.lwjgl.opengl.GL20.glGetAttribLocation(glRef, "Color");
-			eonGlRef = glRef;
-			eonLp = lp;
-			eonLu = lu;
-			eonLc = lc;
-		}
+		int lp = org.lwjgl.opengl.GL20.glGetAttribLocation(glRef, "Position");
+		int lu = org.lwjgl.opengl.GL20.glGetAttribLocation(glRef, "UV0");
+		int lc = org.lwjgl.opengl.GL20.glGetAttribLocation(glRef, "Color");
 		int stride = 9 * 4;
 		if (lp >= 0) {
 			org.lwjgl.opengl.GL20.glEnableVertexAttribArray(lp);
