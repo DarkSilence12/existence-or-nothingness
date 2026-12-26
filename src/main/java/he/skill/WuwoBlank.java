@@ -15,7 +15,7 @@ import net.minecraft.server.network.ServerPlayerEntity;
  *
  * <h2>时长按强度对撞</h2>
  * <pre>
- *   我的强度 = 面板最大灵异强度（为 0 时用鬼的 3200 兜底）
+ *   我的强度 = 面板最大灵异强度（为 0 时用鬼的 3800 兜底）
  *   对方强度 = 厉鬼当前强度 / 玩家最大强度 / 生物最大生命 × 10
  *   时长 = 基础秒数 × clamp(我的 / 对方, 0.3, 1.5)
  * </pre>
@@ -31,7 +31,7 @@ import net.minecraft.server.network.ServerPlayerEntity;
 public final class WuwoBlank {
 
 	/** 鬼的强度兜底（面板被沉寂清零时用）。 */
-	public static final int GHOST_STRENGTH = 3200;
+	public static final int GHOST_STRENGTH = 3800;
 
 	/** 最短 / 最长持续时间（tick）。 */
 	public static final int MIN_TICKS = 40;

@@ -17,8 +17,8 @@ import java.util.List;
  * <p>右键使用即可驾驭。绑定流程由 {@code BaseGhostEyeItem#use()} 负责，
  * 本类不覆写 {@code use()}。
  *
- * <p>数值：强度 3800 / 抗性 200 / 力量 150 / 理智 300 / 复苏因子 0.4。
- * 是当前四只鬼里强度最高的一只，副作用也最重：驾驭越久，身形越淡。
+ * <p>数值：强度 3200 / 抗性 100 / 力量 120 / 理智 150 / 复苏因子 0.5。
+ * 驾驭越久，身形越淡（身形消失副作用保持不变）。
  *
  * @author 长河
  * @license MIT
@@ -29,8 +29,8 @@ public class WuxingGhostItem extends BaseGhostEyeItem {
 			"item." + ExistenceOrNothingness.MOD_ID + ".wuxing_ghost";
 
 	public WuxingGhostItem(Settings settings) {
-		// 强度 3800 / 抗性 200 / 力量 150 / 理智 300 / 复苏因子 0.4
-		super(settings, 3800, 200, 150, 300, 0.4);
+		// 强度 3200 / 抗性 100 / 力量 120 / 理智 150 / 复苏因子 0.5
+		super(settings, 3200, 100, 120, 150, 0.5);
 	}
 
 	@Override

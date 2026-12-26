@@ -18,7 +18,7 @@ import java.util.function.Predicate;
  * <h2>设定</h2>
  * <ul>
  *   <li><b>鬼域：无</b> —— 父类构造传 {@code hasGhostDomain = false}。</li>
- *   <li>强度 3200 / 力量 120 / 抗性 100 / 复苏因子 0.5，恐怖等级 A。</li>
+ *   <li>强度 3800 / 力量 150 / 抗性 200 / 复苏因子 0.4，恐怖等级 A。</li>
  *   <li><b>袭击一切有意识的东西</b>：判定统一走
  *       {@link WuwoAttackRules#hasConsciousness}。</li>
  *   <li>它不造成伤害，近战命中会抹掉目标的意识（由
@@ -46,17 +46,17 @@ public class WuwoGhostEntity extends GhostEntity {
 				/* ghostDomainLevel     */ 0,
 				/* ghostDomainRadius    */ 0.0,
 				/* terrorLevel          */ 'A',
-				/* maxSpiritualStrength */ 3200,
-				/* spiritualDamage      */ 120,
-				/* spiritualResistance  */ 100,
-				/* recoveryFactor       */ 0.5f
+				/* maxSpiritualStrength */ 3800,
+				/* spiritualDamage      */ 150,
+				/* spiritualResistance  */ 200,
+				/* recoveryFactor       */ 0.4f
 		);
 		this.ghostLevel = 5;
 		this.attackCooldown = 20;
 
-		setAttribute(EntityAttributes.GENERIC_MAX_HEALTH, 3200.0);
+		setAttribute(EntityAttributes.GENERIC_MAX_HEALTH, 3800.0);
 		setAttribute(EntityAttributes.GENERIC_MOVEMENT_SPEED, 0.30);
-		setAttribute(EntityAttributes.GENERIC_ATTACK_DAMAGE, 120.0);
+		setAttribute(EntityAttributes.GENERIC_ATTACK_DAMAGE, 150.0);
 		setAttribute(EntityAttributes.GENERIC_FOLLOW_RANGE, ATTACK_RADIUS);
 	}
 

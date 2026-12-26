@@ -19,9 +19,8 @@ import java.util.List;
  * <p><b>只有虚无异类能驾驭</b>：右键时先看 {@code AnomalyEffects.isAnomaly}，
  * 普通玩家会被直接拒绝，绑定流程整个不跑。
  *
- * <p>数值：强度 3200 / 抗性 100 / 力量 120 / 理智 150 / 复苏因子 0.5。
- * 强度是它唯一的判定尺子（抹除意识的时长、对撞都靠它），所以给到五只里第二高；
- * 理智最低、复苏因子最高 —— 自我最先崩。
+ * <p>数值：强度 3800 / 抗性 200 / 力量 150 / 理智 300 / 复苏因子 0.4。
+ * 强度是它唯一的判定尺子（抹除意识的时长、对撞都靠它），现为五只中最高。
  *
  * @author 长河
  * @license MIT
@@ -32,8 +31,8 @@ public class WuwoGhostItem extends BaseGhostEyeItem {
 			"item." + ExistenceOrNothingness.MOD_ID + ".wuwo_ghost";
 
 	public WuwoGhostItem(Settings settings) {
-		// 强度 3200 / 抗性 100 / 力量 120 / 理智 150 / 复苏因子 0.5
-		super(settings, 3200, 100, 120, 150, 0.5);
+		// 强度 3800 / 抗性 200 / 力量 150 / 理智 300 / 复苏因子 0.4
+		super(settings, 3800, 200, 150, 300, 0.4);
 	}
 
 	/**

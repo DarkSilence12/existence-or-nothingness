@@ -20,7 +20,7 @@ import net.minecraft.text.Text;
  *
  * <h2>判定</h2>
  * <pre>
- *   我的灵异强度 = 玩家面板「最大灵异强度」（归零时用无形鬼强度 3800 兜底）
+ *   我的灵异强度 = 玩家面板「最大灵异强度」（归零时用无形鬼强度 3200 兜底）
  *   对方灵异强度 = 厉鬼：当前灵异强度
  *                  玩家：最大灵异强度
  *                  普通生物：最大生命 × 10
@@ -47,7 +47,7 @@ public final class WuxingErasure {
 	public static final int MARK_DURATION = 1600;
 
 	/** 面板归零时的兜底灵异强度（= 无形鬼强度）。 */
-	public static final int FALLBACK_STRENGTH = 3800;
+	public static final int FALLBACK_STRENGTH = 3200;
 
 	private WuxingErasure() {
 	}

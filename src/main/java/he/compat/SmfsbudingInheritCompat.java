@@ -179,10 +179,10 @@ public final class SmfsbudingInheritCompat {
 			new Inheritable(ExistenceOrNothingness.WUWEN_GHOST, 0.15, 500, 25, 7, 0.05f),
 			// 无念：2800/100/50/0.3 → 1400/50/25/0.15
 			new Inheritable(ExistenceOrNothingness.WUNIAN_GHOST, 0.10, 1400, 50, 25, 0.15f),
-			// 无形：3800/150/200/0.4 → 1900/75/100/0.20
-			new Inheritable(ExistenceOrNothingness.WUXING_GHOST, 0.07, 1900, 75, 100, 0.20f),
-			// 无我：3200/120/100/0.5 → 1600/60/50/0.25
-			new Inheritable(ExistenceOrNothingness.WUWO_GHOST, 0.05, 1600, 60, 50, 0.25f)
+			// 无形：3200/120/100/0.5 → 1600/60/50/0.25
+			new Inheritable(ExistenceOrNothingness.WUXING_GHOST, 0.07, 1600, 60, 50, 0.25f),
+			// 无我：3800/150/200/0.4 → 1900/75/100/0.20
+			new Inheritable(ExistenceOrNothingness.WUWO_GHOST, 0.05, 1900, 75, 100, 0.20f)
 	);
 
 	private SmfsbudingInheritCompat() {

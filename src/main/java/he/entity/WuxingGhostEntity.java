@@ -25,7 +25,7 @@ import java.util.function.Predicate;
  * <ul>
  *   <li><b>鬼域：无</b> —— 父类构造传 {@code hasGhostDomain = false}，
  *       不开任何鬼域、不参与鬼域 / 双鬼飞行。</li>
- *   <li>强度 3800 / 抗性 200 / 力量 150 / 复苏因子 0.4，恐怖等级 A。</li>
+ *   <li>强度 3200 / 抗性 100 / 力量 120 / 复苏因子 0.5，恐怖等级 A。</li>
  *   <li><b>袭击一切有形之物</b>：判定统一走 {@link WuxingAttackRules#hasForm}。</li>
  *   <li><b>被沉寂以后能力依旧可用</b>：{@link #canHaveStatusEffect} 直接拒绝
  *       本体 {@code smfs:silence}，所以无念鬼的沉寂、沉寂药水、鬼差都压不住它。</li>
@@ -61,17 +61,17 @@ public class WuxingGhostEntity extends GhostEntity {
 				/* ghostDomainLevel     */ 0,
 				/* ghostDomainRadius    */ 0.0,
 				/* terrorLevel          */ 'A',
-				/* maxSpiritualStrength */ 3800,
-				/* spiritualDamage      */ 150,
-				/* spiritualResistance  */ 200,
-				/* recoveryFactor       */ 0.4f
+				/* maxSpiritualStrength */ 3200,
+				/* spiritualDamage      */ 120,
+				/* spiritualResistance  */ 100,
+				/* recoveryFactor       */ 0.5f
 		);
 		this.ghostLevel = 7;
 		this.attackCooldown = 20;
 
-		setAttribute(EntityAttributes.GENERIC_MAX_HEALTH, 3800.0);
+		setAttribute(EntityAttributes.GENERIC_MAX_HEALTH, 3200.0);
 		setAttribute(EntityAttributes.GENERIC_MOVEMENT_SPEED, 0.30);
-		setAttribute(EntityAttributes.GENERIC_ATTACK_DAMAGE, 150.0);
+		setAttribute(EntityAttributes.GENERIC_ATTACK_DAMAGE, 120.0);
 		setAttribute(EntityAttributes.GENERIC_FOLLOW_RANGE, ATTACK_RADIUS);
 	}
 
