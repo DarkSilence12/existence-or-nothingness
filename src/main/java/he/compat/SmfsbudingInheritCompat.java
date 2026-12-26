@@ -418,10 +418,14 @@ public final class SmfsbudingInheritCompat {
 				&& !SenseAttackImmunity.isUnseen(player);
 	}
 
-	/** 无闻：听得见（主音量、本体失聪都算没有听力）。 */
+	/**
+	 * 无闻：听得见（主音量 0、本体失聪、10 级听损都算没有听力；
+	 * 虚无异类按声袭免疫口径同样算听不见，见 {@link SenseAttackImmunity#isSoundImmune}）。
+	 */
 	private static boolean hearingRule(GhostEntity host, PlayerEntity player) {
 		return readyPlayer(player, ExistenceOrNothingness.WUWEN_GHOST)
-				&& WuwenAttackRules.canWildAttack(player);
+				&& WuwenAttackRules.canWildAttack(player)
+				&& !SenseAttackImmunity.isSoundImmune(player);
 	}
 
 	/** 无念：有念头。 */

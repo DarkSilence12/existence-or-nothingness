@@ -20,8 +20,10 @@ import net.minecraft.entity.player.PlayerEntity;
  *   <li>玩家目标额外排除创造 / 旁观（避免骚扰）。</li>
  * </ul>
  *
- * <p>「主音量 0」与「失聪药水」的豁免都在 {@link WuwenHearing} 里，
- * 这里只做组合，不重复写判断。
+ * <p>「主音量 0」与「失聪药水」的豁免都在 {@link WuwenHearing} 里；
+ * <b>虚无异类</b>虽然画面是黑白（还能「看」），但按声袭免疫口径同样算听不见
+ * （{@link SenseAttackImmunity#isSoundImmune}），走「野外 / 继承规律」方向时一律不打；
+ * 玩家按 J 驾驭无闻鬼主动出手（{@link #canPlayerAttack}）不受这条限制。
  *
  * @author 长河
  * @license MIT
@@ -47,6 +49,10 @@ public final class WuwenAttackRules {
 		}
 		// 鬼 AI 之间不互殴
 		if (entity instanceof GhostEntity) {
+			return false;
+		}
+		// 虚无异类声袭免疫：和 10 级听损同一口径，野外无闻鬼 & 补丁继承的无闻规律都不打
+		if (entity instanceof PlayerEntity player && SenseAttackImmunity.isSoundImmune(player)) {
 			return false;
 		}
 		return WuwenHearing.canHear(entity);
