@@ -5,6 +5,7 @@ import com.asd.inherit.GhostInheritanceManager;
 import com.asd.inherit.InheritanceData;
 import com.xie.smfs.api.TameableItemAPI;
 import com.xie.smfs.entity.GhostEntity;
+import com.xie.smfs.manager.GhostAiProfile;
 import com.xie.smfs.manager.SimpleGhostAiProfile;
 import he.ExistenceOrNothingness;
 import he.skill.SenseAttackImmunity;
@@ -142,6 +143,9 @@ public final class SmfsbudingInheritCompat {
 	private static final String RULE_FORM = "eon_kill_form";
 	private static final String RULE_CONSCIOUSNESS = "eon_kill_consciousness";
 
+	/** smfs 原生死亡凝视档案（{@code death_sight_ghost}）挂的杀人规律名；补丁继承它会带走这条规律。 */
+	private static final String NATIVE_RULE_LOOKING_AT = "kill_looking_at";
+
 	/** 无形鬼命中后的隐形时长 / 后撤距离（和实体一致）。 */
 	private static final int VANISH_TICKS = 20;
 	private static final double VANISH_DISTANCE = 3.0;
@@ -228,6 +232,7 @@ public final class SmfsbudingInheritCompat {
 			tuneFiveGhosts(report);
 			registerDomains(report);
 			registerCombat(report);
+			immunizeNativeRules(report);
 		} catch (Throwable t) {
 			applied = true;
 			ExistenceOrNothingness.LOGGER.warn(
@@ -387,6 +392,39 @@ public final class SmfsbudingInheritCompat {
 			}
 		} catch (Throwable t) {
 			report.append("\n  - 无我: 命中效果失败(").append(t).append(')');
+		}
+	}
+
+	/**
+	 * 给 smfs 原生档案里的杀人规律补上「不可视」豁免（1.20.97）。
+	 *
+	 * <p>补丁的 {@code GhostAiProfileRegistry} 里，哭声/锣声/唢呐/敲门这四只只登记了
+	 * 空档案或 {@code proxy}/{@code onHurt}，没有杀人规律——继承它们不会带走任何主动索敌；
+	 * 唯独 {@code death_sight_ghost} 挂了 {@code killingRule("kill_looking_at")}，继承后
+	 * 宿主（或 {@code InheritedGhostEntity}）会走 {@code SimpleGhostAiProfile.shouldAttackPlayer}
+	 * → {@code kill_looking_at}：只看「20 格内 + 玩家视线对着它（点积 ≥ 0.5）」，
+	 * 不查 {@link SenseAttackImmunity#isUnseen}。<br>
+	 * 1.20.95 的 {@code DeathSightSenseMixin} 只挂真正的 {@code DeathSightGhostEntity} 类，
+	 * 1.20.94 的入口兜底也只认世界里的真实 {@code DeathSightGhostEntity} 实例，都拦不到继承鬼。
+	 * 这里直接包装 {@link GhostAiProfile#KILLING_RULE_PREDICATES} 里的同名谓词：
+	 * 原判定为真时再要求 {@code !isUnseen(player)}，视力 10 级和虚无异类（黑白屏同样算不可视）
+	 * 都不会被凝视规律选为目标。只改内存里的谓词表，不写存档；对真实死亡凝视鬼类本身无影响
+	 * （它走自己的 {@code shouldAttackPlayer}，已由 1.20.95 Mixin 管住）。
+	 */
+	private static void immunizeNativeRules(StringBuilder report) {
+		try {
+			Map<String, BiPredicate<GhostEntity, PlayerEntity>> rules = GhostAiProfile.KILLING_RULE_PREDICATES;
+			BiPredicate<GhostEntity, PlayerEntity> original = rules.get(NATIVE_RULE_LOOKING_AT);
+			if (original == null) {
+				report.append("\n  - 死亡凝视继承规律: 跳过（本体无 ").append(NATIVE_RULE_LOOKING_AT).append("）");
+				return;
+			}
+			rules.put(NATIVE_RULE_LOOKING_AT, (host, player) ->
+					original.test(host, player) && !SenseAttackImmunity.isUnseen(player));
+			report.append("\n  - 死亡凝视继承规律: ").append(NATIVE_RULE_LOOKING_AT)
+					.append(" 增加不可视豁免（视力 10 级 / 虚无异类不触发）");
+		} catch (Throwable t) {
+			report.append("\n  - 死亡凝视继承规律: 失败(").append(t).append(')');
 		}
 	}
 
