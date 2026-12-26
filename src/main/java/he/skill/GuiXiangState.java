@@ -393,6 +393,8 @@ public final class GuiXiangState {
 		GuiXiangDomain.closeRed(player);
 		GuiXiangDomain.closeCopied(player);
 		ACTIVE.put(player.getUuid(), active);
+		// 1.20.93：化相开始 → 立刻换掉开域前域力预置（无视 / 无闻 → 复制黑域层；其它相 → 撤销预置）
+		DomainPreArm.tick(player);
 		// 成功化相即入名册（去重保序）；非异类历史化相也会记录，成为异类后直接可见。
 		recordRoster(player, type);
 		GuiXiangServerWindow.armPersistent(player);
@@ -442,6 +444,7 @@ public final class GuiXiangState {
 			// 没在化相，但白板红域可能还开着（下线 / 调试命令）
 			GuiXiangDomain.closeRed(player);
 			GuiXiangServerWindow.clear(player);
+			DomainPreArm.tick(player);
 			return;
 		}
 		GuiXiangApi.closeDomain(player, active.type);
@@ -454,6 +457,8 @@ public final class GuiXiangState {
 		clearCarrier(player);
 		GuiXiangCombat.reset(player);
 		GuiXiangProcess.reset(player);
+		// 1.20.93：化相结束 → 立刻回到白板红域的域力预置（或按当时状态撤销）
+		DomainPreArm.tick(player);
 		if (!silent) {
 			player.sendMessage(msg("end"), false);
 		}
@@ -680,6 +685,8 @@ public final class GuiXiangState {
 		ACTIVE.remove(player.getUuid());
 		GuiXiangCombat.reset(player);
 		GuiXiangProcess.reset(player);
+		GuimuDomain.clearPending(player.getUuid());
+		DomainPreArm.forget(player.getUuid());
 	}
 
 	/**
@@ -696,6 +703,8 @@ public final class GuiXiangState {
 		GuiXiangCombat.clearAll();
 		// F9：域归属集合也要清，避免同 JVM 换存档后残留 UUID 误关新局的 guiyu 域
 		GuiXiangDomain.clearAll();
+		GuimuDomain.clearAllPending();
+		DomainPreArm.clearAll();
 	}
 
 	public static void onDeath(ServerPlayerEntity player) {

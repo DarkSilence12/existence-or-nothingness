@@ -1,6 +1,7 @@
 package he.entity;
 
 import he.compat.GuiyuDomainCompat;
+import he.skill.SenseAttackImmunity;
 import he.skill.SenseState;
 import com.xie.smfs.entity.GhostEntity;
 import net.minecraft.entity.EntityType;
@@ -91,8 +92,9 @@ public class WushiGhostEntity extends GhostEntity {
 		if (entity == null || !entity.isAlive()) {
 			return false;
 		}
-		// 10 级视力损失才算失去视力；1~9 级仍然有视力
-		if (!SenseState.hasVision(entity)) {
+		// 10 级视力损失才算失去视力；1~9 级仍然有视力。
+		// 虚无异类画面是黑白（还能看），但按口径同样算「不可视」，无视鬼也不袭击它。
+		if (SenseAttackImmunity.isUnseen(entity)) {
 			return false;
 		}
 		// 鬼 AI 之间不互相攻击；玩家主动袭击不受此限制

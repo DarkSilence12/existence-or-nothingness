@@ -1,6 +1,7 @@
 package he.mixin;
 
 import he.god.GodImmunity;
+import he.skill.SenseAttackImmunity;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.effect.StatusEffectInstance;
@@ -26,6 +27,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * <p>这样五鬼的被动副作用（无视 · 失明 / 无闻 · 失聪 / 无念 · 断念）
  * 对神一条都挂不上，不必逐个技能去改。
  *
+ * <p>1.20.94 起同一个注入点还要挡「感官免疫的外来袭击附带负面」：
+ * 死亡凝视鬼的失明 60t、敲门鬼的虚弱 400t 与鬼敲门——判定见 {@link SenseAttackImmunity}。
+ *
  * @author 长河
  * @license MIT
  */
@@ -37,6 +41,10 @@ public abstract class GodEffectGuardMixin {
 	private void eon$blockHarmfulOnGod(StatusEffectInstance effect, Entity source,
 									   CallbackInfoReturnable<Boolean> cir) {
 		if (!((Object) this instanceof ServerPlayerEntity player)) {
+			return;
+		}
+		if (SenseAttackImmunity.shouldBlockEffect(player, effect)) {
+			cir.setReturnValue(false);
 			return;
 		}
 		if (GodImmunity.isHarmful(effect) && !GodImmunity.isDomainEffect(effect)

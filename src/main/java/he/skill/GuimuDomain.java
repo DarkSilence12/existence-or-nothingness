@@ -10,6 +10,10 @@ import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.server.network.ServerPlayerEntity;
 
+import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
+
 /**
  * 鬼母的鬼域 —— 灰白域，<b>5.5 级</b>。
  *
@@ -72,6 +76,18 @@ public final class GuimuDomain {
 	private static final StatusEffect LEGACY_BLACK_TARGET =
 			com.xie.smfs.registry.ModEffects.BLACK_GHOST_DOMAIN_TARGET;
 
+	/** 本体「沉默」（鬼差的鬼域攻击）—— 它会在玩家带沉默时每 tick 调 disableGhostDomain 强关鬼域。 */
+	private static final StatusEffect SILENCE = com.xie.smfs.registry.ModEffects.SILENCE;
+
+	/**
+	 * 1.20.92：被鬼差沉默强关的鬼母灰白域。
+	 *
+	 * <p>被强关后 guiyu 的 5.5 / 调色板 / 对抗度会回落到开域鬼兜底（dl 3.0 / ar 1.0），
+	 * guiyu 的开域门禁（{@code scaleForPlayer <= 0}）就会按 1.0 < 鬼差对抗度 2.5 判「鬼域被压制」并把 K 锁死。
+	 * 这里记一笔：沉默期间保住 guiyu 写入，沉默一结束自动复位重开。
+	 */
+	private static final Set<UUID> PENDING_RESTORE = new HashSet<>();
+
 	private GuimuDomain() {
 	}
 
@@ -90,6 +106,7 @@ public final class GuimuDomain {
 			return;
 		}
 		PlayerFlags.markGuimuDomain(player.getUuid());
+		PENDING_RESTORE.remove(player.getUuid());
 		// 旧版黑域底子先清掉（1.20.69 存档里还挂着黑域效果的情况），别让黑槽跟着一起亮
 		removeLegacyBlack(player);
 		// 自己身上绝不能带 TARGET：本体 GrayGhostDomainEffect 对 TARGET 持有者施加 SPIRIT_EROSION
@@ -115,6 +132,7 @@ public final class GuimuDomain {
 		player.removeStatusEffect(HOST_GRAY_TARGET);
 		removeLegacyBlack(player);
 		PlayerFlags.clearGuimuDomain(player.getUuid());
+		PENDING_RESTORE.remove(player.getUuid());
 		GuiyuDomainCompat.clearPlayerLevel(player);
 		GuiyuDomainCompat.clearPlayerColor(player);
 		GuiyuDomainCompat.setOutline(player.getUuid(), false);
@@ -144,6 +162,7 @@ public final class GuimuDomain {
 		}
 		boolean flagged = PlayerFlags.guimuDomain(player.getUuid());
 		if (player.hasStatusEffect(HOST_GRAY)) {
+			PENDING_RESTORE.remove(player.getUuid());
 			if (flagged) {
 				if (player.hasStatusEffect(HOST_GRAY_TARGET)) {
 					// TARGET 是本体发给「域内其他玩家」的；自己身上带会吃到 SPIRIT_EROSION，兜底摘掉
@@ -169,6 +188,27 @@ public final class GuimuDomain {
 			return;
 		}
 		if (flagged) {
+			// 1.20.92：被鬼差的「沉默」强关（本体 SilenceEffect 每 tick 调 disableGhostDomain）——
+			// 沉默期间保住 guiyu 的 5.5 / 灰白调色板 / outline / 对抗度（否则回落到兜底 ar 1.0 会被 guiyu 门禁判「鬼域被压制」），
+			// 沉默一结束自动把灰白域复位重开。
+			if (player.hasStatusEffect(SILENCE)) {
+				PENDING_RESTORE.add(player.getUuid());
+				applyGuiyuGray(player);
+				return;
+			}
+			if (PENDING_RESTORE.contains(player.getUuid())) {
+				player.removeStatusEffect(HOST_GRAY_TARGET);
+				player.addStatusEffect(new StatusEffectInstance(
+						HOST_GRAY, Integer.MAX_VALUE, BASE_EFFECT_LEVEL - 1,
+						false, false, true));
+				applyGuiyuGray(player);
+				PENDING_RESTORE.remove(player.getUuid());
+				ExistenceOrNothingness.LOGGER.info(
+						"[{}] {} 鬼母灰白域被外力强关（鬼差沉默结束），已自动复位重开（{} 级 · 本体灰域第 {} 层）| guiyu 等级核对 {}",
+						ExistenceOrNothingness.MOD_ID, player.getName().getString(), LEVEL,
+						BASE_EFFECT_LEVEL, GuiyuDomainCompat.auditLine(player));
+				return;
+			}
 			PlayerFlags.clearGuimuDomain(player.getUuid());
 			GuiyuDomainCompat.clearPlayerLevel(player);
 			GuiyuDomainCompat.clearPlayerColor(player);
@@ -177,6 +217,21 @@ public final class GuimuDomain {
 			player.removeStatusEffect(HOST_GRAY_TARGET);
 			removeLegacyBlack(player);
 			DomainExtensionState.forget(player.getUuid());
+			// 1.20.93：收起后立刻按「开域前域力预置」把 5.5 重新挂上（或按最新状态撤销）——
+			// 别让 guiyu 的开域门禁（scaleForPlayer）在收起后的空窗里按兜底 ar 1.0 判「鬼域被压制」。
+			DomainPreArm.tick(player);
+		}
+	}
+
+	/** 服务端停止时清空等待复位记录。 */
+	public static void clearAllPending() {
+		PENDING_RESTORE.clear();
+	}
+
+	/** 玩家离线时清掉等待复位记录（避免重登后把沉默期被强关的灰白域又自动开出来）。 */
+	public static void clearPending(UUID id) {
+		if (id != null) {
+			PENDING_RESTORE.remove(id);
 		}
 	}
 

@@ -7,7 +7,7 @@ import com.xie.smfs.api.TameableItemAPI;
 import com.xie.smfs.entity.GhostEntity;
 import com.xie.smfs.manager.SimpleGhostAiProfile;
 import he.ExistenceOrNothingness;
-import he.skill.SenseState;
+import he.skill.SenseAttackImmunity;
 import he.skill.WunianAttackRules;
 import he.skill.WuwoAttackRules;
 import he.skill.WuwoBlank;
@@ -412,10 +412,10 @@ public final class SmfsbudingInheritCompat {
 	// 五条规律（判定直接复用实体那套，避免两处逻辑漂移）
 	// ------------------------------------------------------------------
 
-	/** 无视：有视力（1~9 级损失仍算有视力）。 */
+	/** 无视：有视力（1~9 级损失仍算有视力；虚无异类算不可视，不吃这条规律）。 */
 	private static boolean visionRule(GhostEntity host, PlayerEntity player) {
 		return readyPlayer(player, ExistenceOrNothingness.WUSHI_GHOST)
-				&& SenseState.hasVision(player);
+				&& !SenseAttackImmunity.isUnseen(player);
 	}
 
 	/** 无闻：听得见（主音量、本体失聪都算没有听力）。 */

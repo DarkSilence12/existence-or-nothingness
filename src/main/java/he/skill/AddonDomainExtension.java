@@ -126,6 +126,24 @@ public final class AddonDomainExtension implements GhostDomainManager.GhostDomai
 		}
 	}
 
+	/**
+	 * 1.20.93：此刻按 K 会不会走到鬼母灰白域（与 {@link #matches} 的鬼母分支同一套条件）。
+	 * 给 {@link DomainPreArm} 用：决定未开域时要不要预置 5.5。
+	 */
+	public static boolean wouldOpenGuimu(ServerPlayerEntity player) {
+		if (player == null || GuiXiangVirtualMain.isActive()) {
+			return false;
+		}
+		if (GuiXiangState.isMainGuiXiang(player) || he.god.GodStore.isGod(player.getUuid())) {
+			return false;
+		}
+		try {
+			return GuimuSkillController.ghostLevel(player) > 0 && !hasBaseDomainMainGhost(player);
+		} catch (Throwable t) {
+			return false;
+		}
+	}
+
 	@Override
 	public void enable(PlayerEntity player, int level) {
 		if (!(player instanceof ServerPlayerEntity serverPlayer)) {

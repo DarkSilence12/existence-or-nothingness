@@ -1266,6 +1266,10 @@ public final class GuiyuDomainCompat {
 			return;
 		}
 		for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
+			// 1.20.93：开域前域力预置 —— 未开域也把「这座域的真实等级」写进 guiyu，
+			// 让 guiyu 的开域门禁（scaleForPlayer）按真实域级判定，而不是回落到开域鬼兜底 ar 1.0。
+			// 神 / 已开域玩家 / K 不走我们域的玩家由 DomainPreArm 自己跳过或撤销。
+			he.skill.DomainPreArm.tick(player);
 			// 神域的层数由 DomainServer 维护（它还要处理开关 / 半径 / 真域注册）
 			if (GodStore.isGod(player.getUuid())) {
 				continue;
