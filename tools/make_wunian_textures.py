@@ -1,5 +1,10 @@
 # -*- coding: utf-8 -*-
-"""生成无念鬼的物品图标与实体贴图（一次性素材脚本，不参与构建）。"""
+"""生成无念鬼的物品图标与实体贴图（一次性素材脚本，不参与构建）。
+
+【已弃用 · 1.20.63】无念鬼实体贴图已改为独立模型原模贴图（Wunian-Eclipse.bbmodel 内嵌 1024×1024 PNG，
+逐字节解出，见 tools/wunian_bbmodel_to_geo.py → textures/entity/wunian_ghost.png）。
+本脚本的实体贴图分支不再使用（再跑会覆盖掉新贴图），仅保留作历史记录；物品图标部分仍旧。
+"""
 import os
 from PIL import Image, ImageEnhance
 

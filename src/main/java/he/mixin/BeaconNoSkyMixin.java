@@ -85,18 +85,26 @@ public abstract class BeaconNoSkyMixin {
 		return world.getRegistryKey() == World.NETHER || world.getRegistryKey() == World.END;
 	}
 
-	/** 和原版 {@code updateLevel} 一样：从下往上数连续 4 层。 */
+	/**
+	 * 金字塔层数：原版正放（贴信标 3×3 → 9×9）与本模组倒置满级信标（1.20.71 恢复的 1.12.1 旧摆法：
+	 * 贴信标 9×9 → 3×3）都认，取层数高的那个。
+	 */
 	private static int eon$beaconLevel(World world, BlockPos pos) {
+		return Math.max(eon$scanPyramid(world, pos, false), eon$scanPyramid(world, pos, true));
+	}
+
+	private static int eon$scanPyramid(World world, BlockPos pos, boolean inverted) {
 		int level = 0;
 		int bottom = world.getBottomY();
 		for (int layer = 1; layer <= 4; layer++) {
+			int half = inverted ? 5 - layer : layer;
 			int y = pos.getY() - layer;
 			if (y < bottom) {
 				break;
 			}
 			boolean ok = true;
-			for (int dx = -layer; dx <= layer && ok; dx++) {
-				for (int dz = -layer; dz <= layer; dz++) {
+			for (int dx = -half; dx <= half && ok; dx++) {
+				for (int dz = -half; dz <= half; dz++) {
 					BlockPos base = new BlockPos(pos.getX() + dx, y, pos.getZ() + dz);
 					if (!world.getBlockState(base).isIn(BlockTags.BEACON_BASE_BLOCKS)) {
 						ok = false;

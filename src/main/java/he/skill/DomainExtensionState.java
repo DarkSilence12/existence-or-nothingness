@@ -37,8 +37,9 @@ public final class DomainExtensionState {
 
 	public static void init() {
 		// 重登时清掉可能残留的「自己身上的黑域 TARGET」（本体关域时不会清自己）。
-		// 无闻 / 无视 / 鬼母 / 本体黑域都挂同一个 BLACK_GHOST_DOMAIN 效果，
-		// 所以直接看效果在不在：在就保留 TARGET，不在才是残留，避免借某一只鬼的
+		// 无闻 / 无视开的是本体 BLACK_GHOST_DOMAIN 效果；鬼母灰白域（1.20.70 起）走
+		// GRAY_GHOST_DOMAIN，本体 GrayGhostDomainEffect 不会给 opener 自己挂 TARGET。
+		// 所以这里只看黑域效果在不在：在就保留 TARGET，不在才是残留，避免借某一只鬼的
 		// isActive 当「任意黑域」代理造成语义误读。
 		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
 			if (handler.player != null
@@ -101,14 +102,16 @@ public final class DomainExtensionState {
 		if (he.god.GodStore.isGod(player.getUuid())) {
 			return false;
 		}
-		// 无闻 / 无视 / 鬼母开的都是同一个本体 BLACK_GHOST_DOMAIN 效果，所以这里直接看
-		// 共享效果在不在，不再借 WuwenDomain.isActive 当代理（它当前虽等价，但名字只代表无闻）。
-		if (!player.hasStatusEffect(
-				com.xie.smfs.registry.ModEffects.BLACK_GHOST_DOMAIN)) {
+		// 无闻 / 无视开的都是同一个本体 BLACK_GHOST_DOMAIN 效果；1.20.70 起鬼母灰白域改走
+		// 本体灰域 GRAY_GHOST_DOMAIN 效果（见 GuimuDomain）。这里两种都算「扩展开的域还在」，
+		// 不再借某一只鬼的 isActive 当代理（名字只代表单个鬼）。
+		if (!isExtensionDomainEffectPresent(player)) {
 			OPENED_BY.remove(player.getUuid());
 			if (OPENED.remove(player.getUuid())) {
 				player.removeStatusEffect(
 						com.xie.smfs.registry.ModEffects.BLACK_GHOST_DOMAIN_TARGET);
+				player.removeStatusEffect(
+						com.xie.smfs.registry.ModEffects.GRAY_GHOST_DOMAIN_TARGET);
 			}
 			return false;
 		}
@@ -120,6 +123,18 @@ public final class DomainExtensionState {
 			OPENED.remove(id);
 			OPENED_BY.remove(id);
 		}
+	}
+
+	/**
+	 * 扩展开的域（无闻 / 无视 = 本体黑域效果；鬼母 = 本体灰域效果）还在不在。
+	 *
+	 * <p>1.20.70 起鬼母灰白域不再借 {@code BLACK_GHOST_DOMAIN}，所以这里黑 / 灰两种效果
+	 * 任一在场都算「域还开着」，否则重登复苏（{@link AddonDomainRevival}）与
+	 * {@link GuiyuDomainCompat#isAddonDomainSource} 会把鬼母域误判成已关闭。
+	 */
+	private static boolean isExtensionDomainEffectPresent(PlayerEntity player) {
+		return player.hasStatusEffect(com.xie.smfs.registry.ModEffects.BLACK_GHOST_DOMAIN)
+				|| player.hasStatusEffect(com.xie.smfs.registry.ModEffects.GRAY_GHOST_DOMAIN);
 	}
 
 	public static void clear() {

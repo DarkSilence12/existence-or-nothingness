@@ -26,11 +26,6 @@ public record WatchSettings(WatchPreset preset, int fps) {
 		fps = Math.max(MIN_FPS, Math.min(MAX_FPS, fps));
 	}
 
-	/** 默认设置（均衡 / 45fps）。 */
-	public static WatchSettings defaults() {
-		return new WatchSettings(WatchPreset.BALANCED, DEFAULT_FPS);
-	}
-
 	/** 预估带宽（kbps）= 单帧 KB × 帧率 × 8。 */
 	public int estimatedKbps() {
 		return preset.kbPerFrame() * fps * 8;

@@ -54,8 +54,6 @@ public final class SkyPanelRenderer {
 	private static final Identifier WHITE_TEXTURE =
 			new Identifier("minecraft", "textures/misc/white.png");
 
-	/** 视图矩阵快照（相机旋转），复用避免每帧分配。 */
-	private static final Matrix4f VIEW_SCRATCH = new Matrix4f();
 	/** 天幕板模型矩阵（平移 + Y billboard + 下倾）。 */
 	private static final Matrix4f MODEL_SCRATCH = new Matrix4f();
 	/** 文字矩阵（模型矩阵 × 局部平移 × 像素缩放）。 */
@@ -70,8 +68,6 @@ public final class SkyPanelRenderer {
 	private static final Matrix4f FRAME_VIEW = new Matrix4f();
 	private static volatile boolean frameCaptured;
 	private static volatile Vec3d frameCamPos;
-	private static volatile float frameYaw;
-	private static volatile float framePitch;
 
 	private SkyPanelRenderer() {
 	}
@@ -105,8 +101,6 @@ public final class SkyPanelRenderer {
 		}
 		FRAME_VIEW.set(matrixStack.peek().getPositionMatrix());
 		frameCamPos = camera.getPos();
-		frameYaw = camera.getYaw();
-		framePitch = camera.getPitch();
 		frameCaptured = true;
 	}
 
@@ -157,6 +151,9 @@ public final class SkyPanelRenderer {
 					w / 2.0F + border, h / 2.0F + border, 0.0F,
 					0.05F, 0.05F, 0.07F, 1.0F);
 
+			// 1.20.56 冷青监视器外框：细线 + 四角 L 角标 + 闪烁 REC + 信号条，全部只画在 border 窄条内，不遮画面主体。
+			drawMonitorFrame(tessellator, buffer, w, h, border, scale, viewer.isInterrupted());
+
 			// 2) 屏幕画面：有帧用动态视频纹理，无帧用深色底。
 			if (viewer.hasFrame() && viewer.textureId() != null) {
 				drawQuad(tessellator, buffer, viewer.textureId(),
@@ -179,8 +176,9 @@ public final class SkyPanelRenderer {
 			// 4) 文字（z=0.04，最靠前）。
 			TextRenderer textRenderer = client.textRenderer;
 			String liveLabel = WatchMessages.tr(WatchMessages.PANEL_LIVE).getString();
+			// 与冷青监视器外框同色系的高亮直播标签（位置与文本保持不变）。
 			drawText(textRenderer, liveLabel,
-					-w / 2.0F + 0.35F * scale, h / 2.0F - 0.62F * scale, 0.04F, 0xFF55FF55, textScale);
+					-w / 2.0F + 0.35F * scale, h / 2.0F - 0.62F * scale, 0.04F, 0xFFB8F4FA, textScale);
 			if (interrupted) {
 				String message = WatchMessages.tr(WatchMessages.PANEL_SIGNAL_LOST).getString();
 				float textWidth = textRenderer.getWidth(message) * textScale;
@@ -229,6 +227,83 @@ public final class SkyPanelRenderer {
 		MODEL_SCRATCH.setColumn(1, COL_SCRATCH.set(yax, yay, yaz, 0.0));
 		MODEL_SCRATCH.setColumn(2, COL_SCRATCH.set(zx, zy, zz, 0.0));
 		MODEL_SCRATCH.setColumn(3, COL_SCRATCH.set(cx, cy, cz, 1.0));
+	}
+
+	/**
+	 * 冷青监视器外框（1.20.56）：细窄外沿线 + 四角 L 角标 + 左上 REC 红点闪烁 + 右上信号条 + 底部刻度。
+	 *
+	 * <p>所有装饰都限制在 {@code [-w/2-border, w/2+border] × [-h/2-border, h/2+border]} 的 border 窄条里
+	 * （即屏幕画面区之外），不遮挡画面主体；z=0.005 仍处于边框层。
+	 */
+	private static void drawMonitorFrame(Tessellator tessellator, BufferBuilder buffer,
+										 float w, float h, float border, float scale,
+										 boolean interrupted) {
+		float x1 = -w / 2.0F - border;
+		float x2 = w / 2.0F + border;
+		float y1 = -h / 2.0F - border;
+		float y2 = h / 2.0F + border;
+		float t = 0.04F * scale;     // 外沿线粗
+		float len = 0.85F * scale;   // 角标长度
+		float z = 0.005F;
+		// 外沿冷青细线（四边）
+		drawQuad(tessellator, buffer, WHITE_TEXTURE, x1, y2 - t, x2, y2, z,
+				0.22F, 0.62F, 0.70F, 0.85F);
+		drawQuad(tessellator, buffer, WHITE_TEXTURE, x1, y1, x2, y1 + t, z,
+				0.16F, 0.45F, 0.52F, 0.75F);
+		drawQuad(tessellator, buffer, WHITE_TEXTURE, x1, y1, x1 + t, y2, z,
+				0.22F, 0.62F, 0.70F, 0.85F);
+		drawQuad(tessellator, buffer, WHITE_TEXTURE, x2 - t, y1, x2, y2, z,
+				0.22F, 0.62F, 0.70F, 0.85F);
+		// 四角 L 角标（沿外沿加亮加长）
+		float bt = t * 1.6F;
+		float ca = interrupted ? 0.55F : 0.95F;
+		float cr = interrupted ? 0.55F : 0.62F;
+		float cg = interrupted ? 0.62F : 0.93F;
+		// 左上
+		drawQuad(tessellator, buffer, WHITE_TEXTURE, x1, y2 - bt, x1 + len, y2, z, cr, cg, 0.97F, ca);
+		drawQuad(tessellator, buffer, WHITE_TEXTURE, x1, y2 - len, x1 + bt, y2, z, cr, cg, 0.97F, ca);
+		// 右上
+		drawQuad(tessellator, buffer, WHITE_TEXTURE, x2 - len, y2 - bt, x2, y2, z, cr, cg, 0.97F, ca);
+		drawQuad(tessellator, buffer, WHITE_TEXTURE, x2 - bt, y2 - len, x2, y2, z, cr, cg, 0.97F, ca);
+		// 左下
+		drawQuad(tessellator, buffer, WHITE_TEXTURE, x1, y1, x1 + len, y1 + bt, z, cr, cg, 0.97F, ca);
+		drawQuad(tessellator, buffer, WHITE_TEXTURE, x1, y1, x1 + bt, y1 + len, z, cr, cg, 0.97F, ca);
+		// 右下
+		drawQuad(tessellator, buffer, WHITE_TEXTURE, x2 - len, y1, x2, y1 + bt, z, cr, cg, 0.97F, ca);
+		drawQuad(tessellator, buffer, WHITE_TEXTURE, x2 - bt, y1, x2, y1 + len, z, cr, cg, 0.97F, ca);
+		if (interrupted) {
+			// 信号中断：外框只剩暗冷青，不强闪红点
+			return;
+		}
+		// 左上 border 窄条内的 REC 红点（1.2s 周期亮 0.75s）
+		double time = System.nanoTime() / 1_000_000_000.0;
+		boolean recOn = (time % 1.2) < 0.75;
+		float dot = 0.085F * scale;
+		float dotX = x1 + 0.55F * scale;
+		float dotY = h / 2.0F + border * 0.30F;
+		if (recOn) {
+			drawQuad(tessellator, buffer, WHITE_TEXTURE, dotX, dotY, dotX + dot, dotY + dot, z,
+					1.0F, 0.28F, 0.32F, 1.0F);
+		} else {
+			drawQuad(tessellator, buffer, WHITE_TEXTURE, dotX, dotY, dotX + dot, dotY + dot, z,
+					1.0F, 0.28F, 0.32F, 0.35F);
+		}
+		// 右上 border 窄条内的 3 格信号条（由低到高）
+		float baseY = h / 2.0F + border * 0.72F;
+		float barW = 0.045F * scale;
+		for (int i = 0; i < 3; i++) {
+			float bh = (0.055F + i * 0.030F) * scale;
+			float bx0 = x2 - 0.72F * scale + i * 0.085F * scale;
+			drawQuad(tessellator, buffer, WHITE_TEXTURE, bx0, baseY, bx0 + barW, baseY + bh, z,
+					i == 2 ? 0.78F : 0.42F, i == 2 ? 0.96F : 0.82F, i == 2 ? 1.0F : 0.90F, 1.0F);
+		}
+		// 底部 border 窄条内的冷青刻度短线
+		float tickY = y1 + border * 0.38F;
+		float tickStep = 0.62F * scale;
+		for (float tx = x1 + 0.55F * scale; tx < x2 - 0.55F * scale - 0.30F * scale; tx += tickStep) {
+			drawQuad(tessellator, buffer, WHITE_TEXTURE, tx, tickY, tx + 0.30F * scale, tickY + t * 0.9F, z,
+					0.28F, 0.70F, 0.78F, 0.65F);
+		}
 	}
 
 	/** 用 PositionColorTex 程序画一个带 UV 的四边形（每次调用立即 draw）。 */

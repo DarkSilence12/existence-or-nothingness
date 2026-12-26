@@ -5,6 +5,7 @@ import com.xie.smfs.item.BaseGhostEyeItem;
 import he.ExistenceOrNothingness;
 import he.api.GuiXiangApi;
 import he.network.ModNetworking;
+import he.skill.memory.MemoryAccess;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -82,8 +83,10 @@ public final class GuiXiangSkillController {
 			}
 		});
 
-		ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) ->
-				GuiXiangState.onRespawn(newPlayer));
+		ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
+				GuiXiangState.copyRoster(oldPlayer, newPlayer);
+				GuiXiangState.onRespawn(newPlayer);
+			});
 
 		ExistenceOrNothingness.LOGGER.info("[{}] 鬼相控制器已注册（J 化相/用相 / 潜行 J 解除 / K 红域）",
 				ExistenceOrNothingness.MOD_ID);
@@ -112,8 +115,13 @@ public final class GuiXiangSkillController {
 	private static void onJ(ServerPlayerEntity player) {
 		if (GuiXiangState.isActive(player)) {
 			// 潜行 + J = 解除化相；普通 J = 用当前相那只鬼的 J。
-			// 60 秒内解除失败只弹提示，不做读条 / 打服。
+			// 存在异类取消化相 CD：潜行 + J 立即解除，不再受 60 秒 locked 限制。
+			// 非存在异类保持原逻辑：60 秒内解除失败只弹提示。
 			if (player.isSneaking()) {
+				if (MemoryAccess.isExistenceAnomaly(player)) {
+					GuiXiangState.end(player, false);
+					return;
+				}
 				int remaining = GuiXiangState.remainingTicks(player);
 				if (remaining > 0) {
 					player.sendMessage(Text.translatable(
@@ -132,10 +140,25 @@ public final class GuiXiangSkillController {
 			useCopiedJ(player);
 			return;
 		}
-		tryBegin(player);
+		// 存在异类未化相按 J：只打开「鬼相·化相」面板，不直接化相、不走原 tryBegin。
+		if (MemoryAccess.isExistenceAnomaly(player)) {
+			GuiXiangPanelUi.open(player);
+			return;
+		}
+		tryBeginFlow(player);
 	}
 
-	private static void tryBegin(ServerPlayerEntity player) {
+	/**
+	 * 面板「对准/手持目标化相」入口：仅由 {@link GuiXiangPanelUi#handleTarget} 调用。
+	 *
+	 * <p>存在异类收集新相仍走原 tryBegin 的手持驾驭物 / 准星 32 格 +
+	 * 战斗 / 三步流程门槛；成功后由 {@link GuiXiangState#begin} 自动入册。
+	 */
+	static void tryBeginFromPanel(ServerPlayerEntity player) {
+		tryBeginFlow(player);
+	}
+
+	private static void tryBeginFlow(ServerPlayerEntity player) {
 		if (GuiXiangState.guiXiangLevel(player) <= 0) {
 			player.sendMessage(msg("no_ghost"), true);
 			return;

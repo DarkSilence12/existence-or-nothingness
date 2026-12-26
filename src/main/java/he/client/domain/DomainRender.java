@@ -1,169 +1,196 @@
 package he.client.domain;
 
-import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.systems.VertexSorter;
 import he.ExistenceOrNothingness;
-import he.compat.GuiyuDomainCompat;
+import he.client.GodClientState;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
-import net.minecraft.client.render.BufferBuilder;
 import net.minecraft.client.render.Camera;
 import net.minecraft.client.render.FogShape;
-import net.minecraft.client.render.GameRenderer;
-import net.minecraft.client.render.Tessellator;
-import net.minecraft.client.render.VertexFormat;
-import net.minecraft.client.render.VertexFormats;
-import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.client.world.ClientWorld;
-import net.minecraft.particle.DustParticleEffect;
 import net.minecraft.sound.SoundEvents;
-import net.minecraft.util.Util;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
-import org.joml.Matrix4f;
-import org.joml.Vector3f;
-import org.joml.Vector4f;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * 神域 · 自己的渲染。
+ * 神域 · 渲染入口（工期：开合动画 / 雾 / 音效 / 粒子 / 诊断日志）。
  *
- * <h2>它是什么</h2>
- * 一座<b>虚空球壳</b>：从外面看是一颗近黑的球，赤道上有一条金色域界；
- * 站进里面，天空和远处被吞成近黑，脚下是一圈金色域环，金色尘埃往中心飘。
+ * <h2>1.20.61 起的口径：画面主导权完全在本模组</h2>
+ * <ul>
+ *   <li><b>画面全部由本模组自绘</b>（{@link GodDomainVfx} 的专属 GLSL 管线；
+ *       着色器不可用时自动降级到 {@link GodDomainFallback} 的原版着色器几何版）。
+ *       不再因为 guiyu（鬼域附属）有任何状态而隐藏自己的穹顶 / 地面法阵 / 雾 / 压暗 / 屏幕色调；</li>
+ *   <li>guiyu 只保留<b>逻辑 / 兼容层</b>（{@link he.compat.GuiyuDomainCompat}）：神域注册为真正的
+ *       鬼域（黑域第 8 层）、shenyu 调色板、outline、setPlayerRange、层数表、冲突 / 压制；
+ *       它画不画、形状有没有上传，都不再影响我们的画面；</li>
+ *   <li>不再向 guiyu 上传「八芒神冕」形状（{@link DomainShapeBridge} 默认停用，
+ *       只有 {@code -Deon.domain.guiyuShape=true} 才启用）；</li>
+ *   <li>{@code -Deon.domain.selfrender} 调试开关保留：{@code auto}/{@code self}（默认，自绘）、
+ *       {@code off}（完全不画）、{@code guiyu}（旧口径：本模组不画，留给 guiyu 试画，仅排障用）。</li>
+ * </ul>
  *
- * <h2>为什么不用别人的域</h2>
- * 上一版神域是「借」guiyu 的摆放域来画的：靠反射往它的域列表里塞一座域，
- * 再改玩家的鬼域等级。副作用是玩家身上别的鬼的鬼域也被点着，画面全乱。
- * 这一版从几何到颜色全部自己算，<b>画完不改任何别人的状态</b>，
- * 也就不可能带出别的鬼的鬼域。
- *
- * <h2>画法</h2>
- * 在世界渲染的最后：
- * <ol>
- *   <li>备份投影 / 模型视图，投影用这一帧的世界投影，模型视图用这一帧的相机旋转
- *       （1.20.1 的相机旋转在模型视图上，平移由顶点用相机相对坐标吸收）；</li>
- *   <li>球壳分两遍画：先背面（远墙）再正面（近墙），半透明才能前后正确；</li>
- *   <li>金边用叠加混合再画一遍，只在地平线附近亮；</li>
- *   <li>地面金环一圈 128 段，带缓慢爬行的暗纹；</li>
- *   <li>最后换单位投影画屏幕空间：域内压暗 + 边缘渐晕；</li>
- *   <li>全部状态（矩阵 / 混合 / 深度 / 雾）原样还原，不污染后面的描边和 HUD。</li>
- * </ol>
- *
- * <p>域内的「吞没感」还有一层是雾：{@code AFTER_SETUP} 里把雾压到域半径，
- * 远处的山直接化进黑里，球壳只是把地平线补上。
+ * <h2>分工</h2>
+ * <ul>
+ *   <li>{@link #afterSetup}：域内把雾压成暗琥珀黑，远处地形化进墨里；</li>
+ *   <li>{@link #last}：调 {@link GodDomainVfx#render} 画整套神域（含屏幕后处理），
+ *       每帧由 {@link GodDomainVfx} 自己备份 / 还原渲染状态；</li>
+ *   <li>{@link #tick}：驱动 {@link DomainClientState}（网络包插值）、开合音效；</li>
+ *   <li>{@link #debugLog}：每 5 秒一条诊断行（含 guiyu 快照只读探针，方便核对有没有双画）。</li>
+ * </ul>
  *
  * @author 长河
  * @license MIT
  */
 public final class DomainRender {
 
-	// ------------------------------------------------------------------
-	// 调色 / 形状
-	// ------------------------------------------------------------------
-
-	private static final float VOID_R = 0.012f;
-	private static final float VOID_G = 0.012f;
-	private static final float VOID_B = 0.020f;
-
-	private static final float GOLD_R = 0.86f;
-	private static final float GOLD_G = 0.69f;
-	private static final float GOLD_B = 0.39f;
-
-	/** 球壳纬度分段。 */
-	private static final int SHELL_RINGS = 22;
-	/** 球壳经度分段。 */
-	private static final int SHELL_SEGS = 44;
-	/** 地面域环分段。 */
-	private static final int RING_SEGS = 128;
-	/** 屏幕渐晕的格子数。 */
-	private static final int TINT_GRID = 8;
-
 	/** 触发开域音效的强度阈值。 */
 	private static final float SOUND_ON = 0.55f;
 	/** 触发收域音效的强度阈值。 */
 	private static final float SOUND_OFF = 0.22f;
 
-	/** 球壳顶点缓冲：每帧复用，避免 60 帧下每秒几 MB 的垃圾。 */
-	private static final int POINTS = (SHELL_RINGS + 1) * (SHELL_SEGS + 1);
-	private static final float[] SHELL_X = new float[POINTS];
-	private static final float[] SHELL_Y = new float[POINTS];
-	private static final float[] SHELL_Z = new float[POINTS];
-	private static final float[] SHELL_NY = new float[POINTS];
-	private static final float[] SHELL_FRES = new float[POINTS];
-	private static final boolean[] SHELL_BACK = new boolean[SHELL_RINGS * SHELL_SEGS];
+	/** 域内雾色：暗琥珀黑（不再是旧版的蓝黑）。 */
+	public static final float FOG_R = 0.034f;
+	public static final float FOG_G = 0.020f;
+	public static final float FOG_B = 0.009f;
+	/**
+	 * 1.20.68：正常（非全维度）神域的暗琥珀吞没雾只给「域心深处」的镜头 —— 镜头距域心 ≤ {@code R × 0.68} 才压雾。
+	 *
+	 * <p>真实包 1.20.67 会话反馈（fb_01）：神域半径 R=64，玩家站在域界附近（d=62.2 / 64，距域壁仅 1.8 格）
+	 * 往外看时，视野里 99% 是<b>域外的世界</b>，但旧逻辑只看「镜头在球内」就套上 near=R×0.10=6.4 格、
+	 * far=R×0.52=33.3 格、色 (0.034,0.020,0.009) ≈ sRGB(9,5,2) 的暗琥珀雾 —— 于是整个地平线以下被吞成一条
+	 * 近黑雾墙 / 远景只剩黑色剪影，看起来就是「域外这些黑雾」。</p>
+	 *
+	 * <p>1.20.68 起：镜头在域界附近（d &gt; 0.68R）→ 不再压这层雾，直接还原原版远景雾（域外世界照常可见）；
+	 * 只有真正身处域内深处才保留暗琥珀吞没雾，并且把起雾距离放宽（near R×0.30 → far R×0.95，原 0.10 / 0.52），
+	 * 不再在眼前 6 格就开始发黑（也不能太近：q156 试过 0.22/0.80 会把域内地面法阵压暗）。全维度天幕（skyHere）的吞没雾与判据不变。</p>
+	 */
+	private static final float FOG_INNER_FRACTION = 0.68f;
+
+	/** smfs 黑域效果 ID（注册表键；没装本体时查不到对象，返回 null）。 */
+	private static final Identifier SMFS_BLACK_DOMAIN = new Identifier("smfs", "black_ghost_domain");
+	private static final Identifier SMFS_BLACK_DOMAIN_TARGET = new Identifier("smfs", "black_ghost_domain_target");
 
 	private static float lastStrength;
 	private static long lastErrorAt;
 	private static long lastDebugAt;
 	private static boolean loggedFirst;
-	/** guiyu 快照复查间隔：10 tick ≈ 500ms，用单调墙钟计时，避免跨存档 world.getTime() 回退。 */
-	private static final long SNAPSHOT_CHECK_INTERVAL_MS = 500L;
-	/** 「guiyu 有没有这座玩家域的快照」上次复查的单调墙钟（Util.getMeasuringTimeMs）；-1 = 还没查过。 */
-	private static long snapshotCheckAt = -1;
-	private static boolean snapshotCheckResult;
-	private static boolean lastOwned;
-	/** 这一段里把快照颜色号扳回 shenyu 的次数（只给诊断行看）。 */
-	private static int paletteFixes;
-
-	// ------------------------------------------------------------------
-	// #20 热路径复用缓冲：全部只在渲染线程使用，避免每帧 / 每段 new 对象。
-	// 这些对象只在单次 last()/drawNdcRing()/drawScreenTint() 调用内顺序使用，不跨调用逃逸。
-	// ------------------------------------------------------------------
-
-	/** last() 快照上下文投影矩阵的复用缓冲（等价旧的 new Matrix4f(context.projectionMatrix())）。 */
-	private static final Matrix4f PROJECTION_SCRATCH = new Matrix4f();
-	/** last() 快照模型视图矩阵的复用缓冲（等价旧的 new Matrix4f(context.matrixStack()...)）。 */
-	private static final Matrix4f VIEW_SCRATCH = new Matrix4f();
-	/** 屏幕空间绘制临时换成的单位投影矩阵（new Matrix4f() 即单位阵，每次使用前 identity() 复位）。 */
-	private static final Matrix4f IDENTITY_PROJECTION = new Matrix4f();
-	/** last() 保存雾色的复用缓冲（等价旧的 getShaderFogColor().clone()，按值拷贝 4 个分量）。 */
-	private static final float[] FOG_COLOR_SCRATCH = new float[4];
-	/** drawNdcRing 投影复用向量：project() 每次 set 后 mul，替代每段 new Vector4f（最多 768 个/帧）。 */
-	private static final Vector4f PROJECT_VEC = new Vector4f();
-	/** drawNdcRing 两个端点的 NDC 复用数组（替代每帧 new float[3]×2）。 */
-	private static final float[] NDC_P0 = new float[3];
-	private static final float[] NDC_P1 = new float[3];
-	/** pinnedOnly 复用列表（delegate=true 时每帧 clear 重填，结果只在本帧迭代，不逃逸）。 */
-	private static final List<DomainClientState.Center> PINNED_SCRATCH = new ArrayList<>();
+	/**
+	 * 1.20.69：本模组上一次正在接管神域画面的时刻（ms）。关闭后服务端会延迟 40 tick 才摘掉
+	 * smfs 的黑域效果，这期间本模组要延续接管雾，避免 smfs 黑雾回潮，见 {@link #smfsFogGrace}。
+	 */
+	private static long lastOwnFogMs;
+	private static final long SMFS_FOG_GRACE_MS = 5000L;
+	private static String loggedMode = "";
 
 	private DomainRender() {
 	}
 
 	public static void register() {
-		WorldRenderEvents.AFTER_SETUP.register(context -> guarded("afterSetup",
-				() -> afterSetup(context)));
+		WorldRenderEvents.AFTER_SETUP.register(context -> guarded("afterSetup", () -> afterSetup(context)));
+		// 防双画（第二处）：AFTER_SETUP 严序晚于 guiyu 的 WorldRenderEvents.START 监听，
+		// 在这里清掉 guiyu 黑域渲染器的 active，同帧 guiyu 就不会再给神自己画 legacy 黑域膜
+		WorldRenderEvents.AFTER_SETUP.register(context -> guarded("antiDouble",
+				() -> {
+					if (!selfDrawEnabled()) {
+						return;
+					}
+					// 1.20.70：只在「本模组神域正在自绘」的帧压 guiyu 黑槽渲染器（含关域后 smfs 效果
+					// 尚未摘除的 5 秒宽限，口径同 smfsFogGrace）。此前只看 selfDrawEnabled()，
+					// 默认配置下每帧都 reset BlackGhostDomainRenderer.INSTANCE → startTime/gameTime
+					// 被反复清零，guiyu 黑槽（无闻无视黑域 / 其它黑域）的展开动画永远起不来。
+					// 1.20.71：鬼母灰白域改走 guiyu 原生调色板渲染（不是黑槽，见 GuiyuDomainCompat.PALETTE_GUIMU），
+					// 这里只压黑槽；guiyu 灰槽 / 鬼母调色板 / 其它玩家的鬼域一律放行，不压、不 reset。
+					boolean godActive = DomainClientState.strength() > 0.01f || GodDomainVfx.active();
+					if (godActive || smfsFogGrace(MinecraftClient.getInstance().player)) {
+						he.compat.GuiyuDomainCompat.suppressClientBlackDomainRenderer();
+					}
+				}));
 		WorldRenderEvents.LAST.register(context -> guarded("last", () -> last(context)));
-		ClientTickEvents.END_CLIENT_TICK.register(client -> guarded("tick", () -> tick(client)));
+			// 真正的画面绘制推迟到 WorldRenderer.render 的 RETURN（见 WorldRendererDomainOverlayMixin）：
+			// guiyu 的「新鬼域」也注入在 RETURN（priority 1000），我们的 mixin 是 1500（后应用 → 后执行），
+			// 所以整套神域自绘（穹顶/地面/天幕）一定画在 guiyu 鬼域层之上，不会被它的米黄膜盖掉。
+		// 开始 + 结束各扫一次：guiyu 的快照包在客户端 tick 里落地，结束后扫一遍保证本帧渲染前已经摘掉
+		ClientTickEvents.START_CLIENT_TICK.register(client -> guarded("tickStart", DomainRender::suppressGuiyuDoubleDraw));
+		ClientTickEvents.END_CLIENT_TICK.register(client -> guarded("tick", () -> {
+			suppressGuiyuDoubleDraw();
+			tick(client);
+		}));
 	}
 
 	/**
-	 * 断线 / 退出世界 / 换存档时复位跨世界残留的静态渲染决策（P2-2、P3-2）。
+	 * 防双画（客户端）：本模组已自绘整套神域画面，guiyu 的客户端快照只保留服务端逻辑，
+	 * 每 tick 把 shenyu 色号的快照从它的渲染缓存里摘掉（细节见
+	 * {@link he.compat.GuiyuDomainCompat#suppressClientRenderedSnapshots(int)}）。
 	 *
-	 * <p>缓存键虽已改成单调墙钟，但 {@link #snapshotCheckResult} / {@link #lastOwned} /
-	 * {@link #lastStrength} / {@link #loggedFirst} 仍是静态字段，不复位会把上一档的委托
-	 * 决策、声音边沿、首帧介入日志带进新档。由客户端复位链
-	 * {@code ExistenceOrNothingnessClient.resetClientState()} 统一调用。
+	 * <p>只在自绘开启时摘：{@code -Deon.domain.selfrender=guiyu} 排障模式要留给 guiyu 自己画。
+	 */
+	private static void suppressGuiyuDoubleDraw() {
+		if (!selfDrawEnabled()) {
+			return;
+		}
+		int idx = he.compat.GuiyuDomainCompat.paletteIndex();
+		if (idx >= 0) {
+			he.compat.GuiyuDomainCompat.suppressClientRenderedSnapshots(idx);
+		}
+		// 1.20.71：只摘神域（shenyu 色号）快照。鬼母灰白域的快照（GuiyuDomainCompat.PALETTE_GUIMU 色号）
+		// 是 guiyu 原生渲染器的数据源，必须完整保留、放行。
+	}
+
+	/**
+	 * 断线 / 退出世界 / 换存档时复位跨世界残留的静态状态。
+	 * 由 {@code ExistenceOrNothingnessClient.resetClientState()} 统一调用。
 	 */
 	public static void reset() {
-		snapshotCheckAt = -1;
-		snapshotCheckResult = false;
-		lastOwned = false;
 		lastStrength = 0.0f;
+		lastOwnFogMs = 0L;
 		loggedFirst = false;
+		loggedMode = "";
+		lastDebugAt = 0L;
+		fogAssertOn = false;
+		pendingDraw = false;
+		pendingCtx = null;
+		pendingCenters = java.util.Collections.emptyList();
+		pendingStrength = 0.0f;
+		GodDomainVfx.reset();
+		GodDomainShaders.reset();
+		he.compat.GuiyuDomainRenderProbe.reset();
 	}
 
 	/**
-	 * 渲染层任何异常都不能把游戏带崩：记一条（5 秒内只记一次）然后这一帧不画。
-	 *
-	 * <p>世界渲染里抛异常会直接把客户端打到桌面，神域不值得这个代价。
+	 * 渲染调试开关 {@code -Deon.domain.selfrender}：
+	 * {@code auto} / {@code self}（默认，自绘）、{@code off}（不画）、{@code guiyu}（旧口径，本模组不画留给 guiyu 试画）。
 	 */
+	private static String selfRenderMode() {
+		try {
+			// ① 调试覆盖优先：-Deon.domain.selfrender=auto|self|off|guiyu（显式传了非空值才算）
+			String v = System.getProperty("eon.domain.selfrender", "");
+			if (v != null) {
+				v = v.trim().toLowerCase(Locale.ROOT);
+				if (!v.isEmpty()) {
+					return v;
+				}
+			}
+			// ② 玩家配置：config/existence_or_nothingness_client.json 的 domain_render_mode
+			//    "eon"（默认）→ 自研管线；"guiyu" → 让位给鬼域附属 guiyu 原生鬼域渲染
+			return he.client.EonClientConfig.isGuiyuDomainRenderMode() ? "guiyu" : "auto";
+		} catch (Throwable t) {
+			return "auto";
+		}
+	}
+
+	private static boolean selfDrawEnabled() {
+		String m = selfRenderMode();
+		return !"off".equals(m) && !"guiyu".equals(m);
+	}
+
+	/** 渲染层任何异常都不能把游戏带崩：记一条（5 秒内只记一次）然后这一帧不画。 */
 	private static void guarded(String where, Runnable action) {
 		try {
 			action.run();
@@ -178,7 +205,7 @@ public final class DomainRender {
 	}
 
 	// ------------------------------------------------------------------
-	// 每 tick：粒子 + 声音
+	// 每 tick：状态 + 音效
 	// ------------------------------------------------------------------
 
 	private static void tick(MinecraftClient client) {
@@ -188,122 +215,406 @@ public final class DomainRender {
 		if (player == null || world == null) {
 			return;
 		}
-		// 随身域也要黑底金边：把 guiyu 发来的快照里属于神的那条换成 shenyu 颜色号
-		syncPalette();
 		float strength = DomainClientState.strength();
+		boolean activeNow = strength > 0.01f || GodDomainVfx.active();
+		if (selfDrawEnabled() && activeNow) {
+			lastOwnFogMs = System.currentTimeMillis();
+		}
+		if (selfDrawEnabled() && (activeNow || smfsFogGrace(client.player))) {
+			// 1.20.63：神域在播时，本机神身上挂着的本体第 8 层鬼域（smfs 遗留渲染）每 tick 重建的源列表立刻清掉，
+			// 免得它在 LAST（神域画面之后/之前都算）画出一颗 160 格黑球 / 暗天穹（q132 s30/s31 实测）。
+			// 1.20.69：关域后 smfs 效果延迟 40 tick 才摘，宽限期内同样清，避免黑球回潮。
+			suppressLegacyGhostDomain();
+		}
 		if (strength >= SOUND_ON && lastStrength < SOUND_ON) {
 			player.playSound(SoundEvents.BLOCK_BEACON_ACTIVATE, 0.65f, 0.34f);
 		} else if (strength <= SOUND_OFF && lastStrength > SOUND_OFF) {
 			player.playSound(SoundEvents.BLOCK_BEACON_DEACTIVATE, 0.55f, 0.45f);
 		}
 		lastStrength = strength;
-		if (strength <= 0.05f) {
+		if (strength <= 0.05f || !selfDrawEnabled()) {
 			return;
-		}
-		spawnDust(client, world, player, strength);
-	}
-
-	/**
-	 * 把 guiyu 客户端缓存里「神的那座域」的颜色号扳回 {@code shenyu}。
-	 *
-	 * <p>guiyu 每 2 tick 用服务端包把<b>整张</b>快照缓存换掉一次，而服务端是
-	 * 按「神身上挂的是黑域效果」算色的 —— 颜色号 6。谁先谁后取决于包什么时候
-	 * 被客户端主线程取走：只补一次 / 每 2 tick 补一次都会和它错相，
-	 * 那一帧画出来是黑域、下一帧又变回 shenyu，整座域就在「黑 / 金」之间闪。
-	 *
-	 * <p>所以每 tick 补一次，{@link #last} 里画 guiyu 之前再补一次 ——
-	 * 后者比 guiyu 的 RETURN 注入更早，保证它读缓存时颜色号一定是 8。
-	 */
-	private static void syncPalette() {
-		String godId = he.client.GodClientState.godId;
-		if (godId == null || godId.isEmpty()) {
-			return;
-		}
-		try {
-			if (GuiyuDomainCompat.repaintGodDomain(java.util.UUID.fromString(godId))) {
-				paletteFixes++;
-			}
-		} catch (Throwable ignored) {
-			// UUID 还没同步好：下一步
-		}
-	}
-
-	private static void spawnDust(MinecraftClient client, ClientWorld world,
-								  ClientPlayerEntity player, float strength) {
-		Vec3d eye = player.getEyePos();
-		List<DomainClientState.Center> centers = DomainClientState.visible(world, eye);
-		if (centers.isEmpty()) {
-			return;
-		}
-		DomainClientState.Center center = centers.get(0);
-		double radius = center.visualRadius();
-		double distance = Math.sqrt(center.squaredDistanceTo(eye));
-		if (distance > radius * 2.5 + 32.0) {
-			return;
-		}
-		int count = MathHelper.clamp(Math.round(strength * 5.0f), 1, 6);
-		for (int i = 0; i < count; i++) {
-			// 在玩家附近撒尘埃：原版粒子超过 32 格就不画了，撒在球壳上根本看不见
-			double theta = world.random.nextDouble() * Math.PI * 2.0;
-			double phi = Math.acos(2.0 * world.random.nextDouble() - 1.0);
-			double spread = 4.0 + world.random.nextDouble() * 16.0;
-			double sinPhi = Math.sin(phi);
-			double x = eye.x + sinPhi * Math.cos(theta) * spread;
-			double y = eye.y + Math.cos(phi) * spread;
-			double z = eye.z + sinPhi * Math.sin(theta) * spread;
-			double dx = center.rx - x;
-			double dy = center.ry - y;
-			double dz = center.rz - z;
-			double length = Math.max(0.001, Math.sqrt(dx * dx + dy * dy + dz * dz));
-			double speed = 0.012 + world.random.nextDouble() * 0.010;
-			DustParticleEffect dust = new DustParticleEffect(
-					new Vector3f(GOLD_R, GOLD_G, GOLD_B), 0.7f + world.random.nextFloat() * 0.6f);
-			world.addParticle(dust, x, y, z,
-					dx / length * speed, dy / length * speed + 0.004, dz / length * speed);
 		}
 	}
 
 	// ------------------------------------------------------------------
-	// 雾：域内把远处吞掉
+	// 雾：域内把远处吞进暗琥珀黑里
 	// ------------------------------------------------------------------
 
 	private static void afterSetup(WorldRenderContext context) {
+		if (!selfDrawEnabled()) {
+			return;
+		}
 		MinecraftClient client = MinecraftClient.getInstance();
 		ClientWorld world = client.world;
 		if (world == null) {
 			return;
 		}
+		// 1.20.63 第 19 轮：guiyu 的 shenyu 快照在「全维度」段会被服务端持续重发（q134 实测 s15~s18 快照=true，
+		// 快照一来 guiyu 的 DomainMeshRenderer 就在 WorldRenderer TAIL 画它自己的整屏金膜 → 全维度天幕变一片琥珀色）。
+		// 只靠每 tick 摘一次不够：AFTER_SETUP 早于 guiyu 的域网格渲染，每帧再摘一次（和 tick 里同一个操作，只摘 shenyu 色号）。
+		suppressGuiyuDoubleDraw();
+		fogAssertOn = false;
 		float strength = DomainClientState.strength();
-		if (strength <= 0.05f) {
+		boolean vfxActive = GodDomainVfx.active();
+		if (strength > 0.01f || vfxActive) {
+			// 1.20.63：AFTER_SETUP 早于本体的 GhostDomainWorldRenderer（注册在 WorldRenderEvents.LAST），
+			// 这里再清一次，保证本帧它画不出遗留黑球 / 暗天穹。
+			suppressLegacyGhostDomain();
+		}
+		if (strength > 0.01f || vfxActive) {
+			lastOwnFogMs = System.currentTimeMillis();
+		}
+		boolean smfsGrace = smfsFogGrace(client.player);
+		if (strength <= 0.01f && !vfxActive && !smfsGrace) {
+			// 1.20.68：这一帧本模组不再管雾（fogAssertOn 保持 false）→ 别的模组设什么就是什么。
+			// 1.20.69：门槛从 0.05 收紧到 0.01 —— 真实包开域首帧日志正是「强度=0.04 开合=0.00」，
+			// 旧门槛会在这里提前 return，把雾权交给 smfs EffectRenderHandler 的 0.05/0.05/0.05 黑雾；
+			// 关域后 smfs 效果还会延迟 40 tick 才摘，由 smfsFogGrace 覆盖这段时间，继续用本模组的雾断言。
+			if (GodDomainVfx.dbg("fog")) {
+				fogDbg("skip", "str=" + fmt2(strength) + " vfx=0 smfs=0");
+			}
 			return;
+		}
+		if (strength <= 0.01f && !vfxActive && smfsGrace && GodDomainVfx.dbg("fog")) {
+			fogDbg("grace", "str=" + fmt2(strength) + " vfx=0 smfs=1");
 		}
 		Camera camera = context.camera();
 		Vec3d pos = camera.getPos();
+		float tickDelta = context.tickDelta();
 		DomainClientState.Center center = DomainClientState.containing(world, pos);
-		if (center == null) {
+		float radius = -1.0f;
+		boolean skyHere = false;
+		// 1.20.68：记下本帧这座域的圆心（正常域用 Center.rx/ry/rz，淡出用冻结的 fade 圆心）——
+		// 用来判「镜头在域心深处还是贴着域界」。
+		double ccx = 0.0, ccy = 0.0, ccz = 0.0;
+		if (center != null) {
+			radius = (float) center.visualRadius();
+			skyHere = DomainClientState.fullDimension() && !center.pinned;
+			ccx = center.rx;
+			ccy = center.ry;
+			ccz = center.rz;
+		} else if (vfxActive && GodDomainVfx.fadeValidNow()) {
+			// 1.20.64：关域倒放（openT 1→0）期间 centers 已空 / strength 已归零 —— 用冻结的最后一座域判「相机在不在它的球里」，
+			// 雾与天幕跟着同一条 openT 曲线退场（不会突然跳没）。
+			double[] fs = GodDomainVfx.fadeSphere();
+			double dx = pos.x - fs[0], dy = pos.y - fs[1], dz = pos.z - fs[2];
+			if (dx * dx + dy * dy + dz * dz <= fs[3] * fs[3]) {
+				radius = (float) fs[3];
+				skyHere = GodDomainVfx.fadeSkyHere();
+				ccx = fs[0];
+				ccy = fs[1];
+				ccz = fs[2];
+			}
+		}
+		// 1.20.63 第 19 轮：全维度天幕 = 天空层。此刻原版刚清完屏、画完天空，地形 / 实体 / 粒子还没画 →
+		// 在这里铺整屏天幕 quad，之后的地形与实体天然画在它上面（世界完整可见）。
+		if (skyHere && radius > 0.0f) {
+			try {
+				GodDomainVfx.renderSkyLayer(context, DomainClientState.visible(world, pos), strength);
+			} catch (Throwable t) {
+				// 天幕层异常不影响其余渲染
+			}
+		}
+		// 1.20.64 三幕开域：雾属于「幕 3 · 收束成型」—— 幕 1（脚底起阵）/ 幕 2（穹顶垂落）期间域内仍是原版远景雾
+		// （照样走 applyFogOverride 压住 smfs 黑雾）；幕 3 进度 a3 把它平滑压成域内暗琥珀雾。关域倒放时 a3 先 1→0 → 雾先还原。
+		float a3 = GodDomainVfx.act3Now();
+		float[] vf = vanillaFogParams(client, world, pos, tickDelta);
+		// 1.20.68：正常（非全维度）神域只在「域心深处」才压暗琥珀吞没雾；贴着域界（d > 0.68R）等同域外 → 还原原版远景雾。
+		boolean deepInside = true;
+		if (radius > 0.0f && !skyHere) {
+			double ox = pos.x - ccx, oy = pos.y - ccy, oz = pos.z - ccz;
+			double lim = radius * FOG_INNER_FRACTION;
+			deepInside = ox * ox + oy * oy + oz * oz <= lim * lim;
+		}
+		if (radius <= 0.0f || a3 <= 0.0005f || !deepInside) {
+			// 域外 / 域界边缘 / 非幕 3（含 1.20.64 去掉 isGod 门槛后的任意本地玩家 / LAN 旁观者）：还原原版远景雾。
+			// 真实包 1.20.63 实测：本地玩家身上挂着 smfs BLACK_GHOST_DOMAIN(_TARGET) 效果时，本体 EffectRenderHandler
+			// 无条件把雾压成 0.5→16/48 格的 (0.05,0.05,0.05) 近黑雾（与离域多远无关）→ 一跨出域界整屏纯黑。
+			applyFogOverride(FogShape.CYLINDER, vf[0], vf[1], vf[2], vf[3], vf[4]);
+			if (GodDomainVfx.dbg("fog")) {
+				fogDbg("vanilla", "r=" + fmt2(radius) + " sky=" + (skyHere ? 1 : 0) + " deep=" + (deepInside ? 1 : 0)
+						+ " a3=" + fmt3(a3)
+						+ " want=" + fmt3(vf[0]) + "," + fmt3(vf[1]) + "," + fmt3(vf[2]) + " " + fmt1(vf[3]) + "->" + fmt1(vf[4]));
+			}
 			return;
 		}
-		// 随身域交给 guiyu 画的时候，连雾也交给它：两层雾叠一起会把画面压成纯黑。
-		// 但「失去边界」的吞没雾是我们独有的，全维度时照旧由我们压。
-		if (!center.pinned && !DomainClientState.fullDimension() && guiyuOwnsFollow(world)) {
-			return;
+		// 1.20.68：起雾距离放宽（旧 0.10 / 0.52 在 R=64 的真实包里 6.4 格就开始发黑、33 格外全黑 → 像一条黑雾墙；
+		// 0.22 / 0.80 的中间档在 projA q156 里把域内地面法阵也压暗了 → 定为 0.30 / 0.95：域心仍见暗琥珀远雾，符阵不被吞掉）
+		float near = radius * 0.30f;
+		float far = radius * 0.95f;
+		if (skyHere) {
+			// 失去边界：更重的吞没雾
+			near = 10.0f;
+			far = 84.0f;
 		}
-		float radius = (float) center.visualRadius();
-		float near = radius * 0.48f;
-		float far = radius * 0.96f;
-		if (DomainClientState.fullDimension() && !center.pinned) {
-			near = 12.0f;
-			far = 96.0f;
+		float k = MathHelper.clamp(a3, 0.0f, 1.0f);
+		float fr = MathHelper.lerp(k, vf[0], FOG_R);
+		float fg = MathHelper.lerp(k, vf[1], FOG_G);
+		float fb = MathHelper.lerp(k, vf[2], FOG_B);
+		float st = MathHelper.lerp(k, vf[3], near);
+		float en = MathHelper.lerp(k, vf[4], Math.max(near + 1.0f, far));
+		applyFogOverride(FogShape.SPHERE, MathHelper.clamp(fr, 0.0f, 1.0f), MathHelper.clamp(fg, 0.0f, 1.0f),
+				MathHelper.clamp(fb, 0.0f, 1.0f), st, Math.max(st + 1.0f, en));
+		if (GodDomainVfx.dbg("fog")) {
+			fogDbg("domain", "r=" + fmt2(radius) + " sky=" + (skyHere ? 1 : 0) + " a3=" + fmt3(a3) + " k=" + fmt2(k)
+					+ " want=" + fmt3(fr) + "," + fmt3(fg) + "," + fmt3(fb) + " " + fmt1(st) + "->" + fmt1(en));
 		}
-		RenderSystem.setShaderFogColor(VOID_R * 2.0f, VOID_G * 2.0f, VOID_B * 2.4f, 1.0f);
-		RenderSystem.setShaderFogStart(near);
-		RenderSystem.setShaderFogEnd(Math.max(near + 1.0f, far));
-		RenderSystem.setShaderFogShape(FogShape.SPHERE);
 	}
 
 	// ------------------------------------------------------------------
-	// 世界层
+	// 1.20.68 调试探针（-Deon.domain.dbg=fog 才生效；默认关闭、零输出）
 	// ------------------------------------------------------------------
+
+	private static String fogDbgLast = "";
+	private static long fogDbgAtMs;
+
+	private static String fmt1(float v) {
+		return String.format(Locale.ROOT, "%.1f", v);
+	}
+
+	private static String fmt2(float v) {
+		return String.format(Locale.ROOT, "%.2f", v);
+	}
+
+	private static String fmt3(float v) {
+		return String.format(Locale.ROOT, "%.3f", v);
+	}
+
+	private static void fogDbg(String tag, String detail) {
+		try {
+			long now = System.currentTimeMillis();
+			String s = tag + " " + detail;
+			if (s.equals(fogDbgLast) && now - fogDbgAtMs < 400L) {
+				return;
+			}
+			fogDbgLast = s;
+			fogDbgAtMs = now;
+			System.out.println("[D68-FOG] " + s + " | openT=" + fmt3(GodDomainVfx.openT())
+					+ " str=" + fmt2(DomainClientState.strength())
+					+ " hits=" + fogReassertHits + " rescues=" + fogRescues);
+		} catch (Throwable ignored) {
+			// 探针失败不影响渲染
+		}
+	}
+
+	// ------------------------------------------------------------------
+	// 1.20.64：雾兜底重设（保证本模组的雾决定一定盖过 smfs EffectRenderHandler 的黑雾）
+	// ------------------------------------------------------------------
+
+	private static boolean fogAssertOn;
+	private static FogShape fogAssertShape = FogShape.SPHERE;
+	private static float fogAssertR;
+	private static float fogAssertG;
+	private static float fogAssertB;
+	private static float fogAssertStart;
+	private static float fogAssertEnd;
+	/** 1.20.64 实测探针：reassertFogOverride 生效次数 / 其中「进 renderLayer 时发现雾已被别人（smfs 黑雾）改掉、被我们掰回来」的次数。 */
+	private static int fogReassertHits;
+	private static int fogRescues;
+
+	/** 本帧的雾决定：立刻写入 RenderSystem，并记下来供 {@link #reassertFogOverride()} 在画地形前再写一次。 */
+	private static void applyFogOverride(FogShape shape, float r, float g, float b, float start, float end) {
+		fogAssertOn = true;
+		fogAssertShape = shape;
+		fogAssertR = r;
+		fogAssertG = g;
+		fogAssertB = b;
+		fogAssertStart = start;
+		fogAssertEnd = end;
+		reassertFogOverride();
+	}
+
+	/**
+	 * 由 {@code WorldRendererDomainOverlayMixin} 在 {@code WorldRenderer.renderLayer} 的 HEAD 调用
+	 * （一定在所有 {@code WorldRenderEvents.AFTER_SETUP} 监听器之后、地形层真正绘制之前）。
+	 *
+	 * <p>1.20.64：本体 smfs 的 {@code EffectRenderHandler} 也挂在 {@code AFTER_SETUP}，只要本地玩家身上有
+	 * {@code BLACK_GHOST_DOMAIN(_TARGET)} 就把雾设成 0.5→16/48 格的 (0.05,0.05,0.05) 黑雾；两个监听器谁后跑取决于
+	 * mod 注册顺序（真实包实测它盖过了我们 → 出域界整屏纯黑）。这里不赌顺序：每帧由 {@link #afterSetup} 记下决定，
+	 * 在真正画地形之前再写一次。</p>
+	 */
+	public static void reassertFogOverride() {
+		if (!fogAssertOn) {
+			return;
+		}
+		fogReassertHits++;
+		float[] curBefore = null;
+		float csBefore = 0f, ceBefore = 0f;
+		try {
+			float[] cur = RenderSystem.getShaderFogColor();
+			if (cur != null && cur.length >= 3
+					&& (Math.abs(cur[0] - fogAssertR) > 0.004f || Math.abs(cur[1] - fogAssertG) > 0.004f
+							|| Math.abs(cur[2] - fogAssertB) > 0.004f)) {
+				fogRescues++;
+			}
+			if (GodDomainVfx.dbg("fog") && cur != null && cur.length >= 3) {
+				curBefore = new float[]{cur[0], cur[1], cur[2]};
+				csBefore = RenderSystem.getShaderFogStart();
+				ceBefore = RenderSystem.getShaderFogEnd();
+			}
+		} catch (Throwable ignored) {
+			// 探针失败不影响写雾
+		}
+		RenderSystem.setShaderFogShape(fogAssertShape);
+		RenderSystem.setShaderFogColor(fogAssertR, fogAssertG, fogAssertB, 1.0f);
+		RenderSystem.setShaderFogStart(fogAssertStart);
+		RenderSystem.setShaderFogEnd(fogAssertEnd);
+		if (curBefore != null) {
+			fogDbg("assert", "want=" + fmt3(fogAssertR) + "," + fmt3(fogAssertG) + "," + fmt3(fogAssertB)
+					+ " " + fmt1(fogAssertStart) + "->" + fmt1(fogAssertEnd)
+					+ " curBefore=" + fmt3(curBefore[0]) + "," + fmt3(curBefore[1]) + "," + fmt3(curBefore[2])
+					+ " " + fmt1(csBefore) + "->" + fmt1(ceBefore));
+		}
+	}
+
+	/**
+	 * 原版远景雾参数 {r, g, b, start, end}（近似 {@code FogRenderer.updateFogColor} / {@code setupFog} 的晴朗口径）。
+	 * 1.20.64：域外还原与「幕 3 雾从远景雾渐变到域内暗琥珀雾」共用这一份。
+	 */
+	private static float[] vanillaFogParams(MinecraftClient client, ClientWorld world, Vec3d cam, float tickDelta) {
+		float rd = Math.max(2, client.options.getViewDistance().getValue()) * 16.0f;
+		float start = rd * 0.75f;
+		float end = rd;
+		Vec3d sky = world.getSkyColor(cam, tickDelta);
+		float day = MathHelper.clamp(
+				MathHelper.cos(world.getSkyAngle(tickDelta) * ((float) Math.PI * 2.0F)) * 2.0F + 0.5F, 0.0F, 1.0F);
+		float r = (float) sky.x * (day * 0.94f + 0.06f);
+		float g = (float) sky.y * (day * 0.94f + 0.06f);
+		float b = (float) sky.z * (day * 0.94f + 0.06f);
+		float rain = world.getRainGradient(tickDelta);
+		if (rain > 0.0f) {
+			float inv = 1.0f - rain * 0.5f;
+			r = MathHelper.lerp(rain * 0.25f, r * inv, 0.5f);
+			g = MathHelper.lerp(rain * 0.25f, g * inv, 0.5f);
+			b = MathHelper.lerp(rain * 0.25f, b * inv, 0.5f);
+			start = Math.max(0.5f, start - rain * 32.0f);
+			end = Math.max(start + 1.0f, end - rain * 48.0f);
+		}
+		return new float[]{MathHelper.clamp(r, 0.0f, 1.0f), MathHelper.clamp(g, 0.0f, 1.0f),
+				MathHelper.clamp(b, 0.0f, 1.0f), start, Math.max(start + 1.0f, end)};
+	}
+
+	// ------------------------------------------------------------------
+	// 1.20.63：神域在播时，抑制本体（smfs）遗留的鬼域世界渲染
+	// ------------------------------------------------------------------
+
+	private static java.lang.reflect.Field legacyGhostDomainActiveField;
+	private static boolean legacyGhostDomainUnavailable;
+
+	/**
+	 * 神域在播时，清空本体（smfs）遗留鬼域渲染的「在播源列表」（{@code GhostDomainClientTracker.ACTIVE}）。
+	 *
+	 * <h2>为什么</h2>
+	 * 本机神身上挂着本体第 8 层鬼域（黑域）效果。本体的 {@code GhostDomainWorldRenderer}（注册在
+	 * {@code WorldRenderEvents.LAST}）在 {@code irisCompatibilityMode == 2} 下会按这个列表给自己的鬼域
+	 * 画一颗世界空间黑球 + 暗天穹（半径 = 32 + (层数−1)×16，合并后可达 160 格以上）。
+	 * 1.20.63 恢复正确深度后，这颗黑球在域外高空俯视 / 斜俯视时会把整个世界盖成纯黑（q132 s30/s31 实测），
+	 * 域外 70 格时把天空染成暗褐（q133 s07 实测）—— 和神域自绘完全是两套画面在打架。
+	 *
+	 * <h2>怎么抑制</h2>
+	 * 只在本模组自绘开启、且神域正在显示（强度 &gt; 0.01 或淡出中）时，把该列表清空（{@code clear()}）。
+	 * 本体每个客户端 tick（END_CLIENT_TICK）都会按实体 / 玩家状态整表重建，所以：
+	 * 神域开着 → 每帧 / 每 tick 清一次，本体画不出黑球；
+	 * 神域关掉 → 不再清，本体下一 tick 自己就恢复了。
+	 * 不改本体任何配置 / 类结构（只反射一个私有静态字段，取不到就当没装本体，静默跳过）；
+	 * 不碰 guiyu 兼容层（{@link he.compat.GuiyuDomainCompat} 的各条抑制 / 委派逻辑原样保留）。
+	 * 调试开关：{@code -Deon.domain.keepLegacyGhostDomain=true} 时不做抑制（排障用）。
+	 */
+	private static void suppressLegacyGhostDomain() {
+		if (legacyGhostDomainUnavailable || Boolean.getBoolean("eon.domain.keepLegacyGhostDomain")) {
+			return;
+		}
+		try {
+			if (legacyGhostDomainActiveField == null) {
+				Class<?> tracker = Class.forName("com.xie.smfs.client.render.GhostDomainClientTracker");
+				java.lang.reflect.Field f = tracker.getDeclaredField("ACTIVE");
+				f.setAccessible(true);
+				legacyGhostDomainActiveField = f;
+			}
+			Object value = legacyGhostDomainActiveField.get(null);
+			if (value instanceof java.util.List<?> list && !list.isEmpty()) {
+				list.clear();
+			}
+		} catch (ClassNotFoundException | NoSuchFieldException e) {
+			// 没装本体（或本体改了内部字段名）：正常情况，静默停用
+			legacyGhostDomainUnavailable = true;
+		} catch (Throwable t) {
+			legacyGhostDomainUnavailable = true;
+			ExistenceOrNothingness.LOGGER.warn("[{}] 神域：抑制本体遗留鬼域渲染失败（忽略，仅排障用）: {}",
+					ExistenceOrNothingness.MOD_ID, t.toString());
+		}
+	}
+
+	/**
+	 * 1.20.69：本机玩家身上是否还挂着神域注册给 guiyu/smfs 的黑域效果（或 TARGET 版本）。
+	 * 按注册表 ID 取效果对象，不直接链接 smfs 类 —— 没装 smfs 时返回 false。
+	 */
+	private static boolean hasSmfsBlackEffect(ClientPlayerEntity player) {
+		if (player == null) {
+			return false;
+		}
+		try {
+			net.minecraft.entity.effect.StatusEffect a = net.minecraft.registry.Registries.STATUS_EFFECT
+					.get(SMFS_BLACK_DOMAIN);
+			if (a != null && player.hasStatusEffect(a)) {
+				return true;
+			}
+			net.minecraft.entity.effect.StatusEffect b = net.minecraft.registry.Registries.STATUS_EFFECT
+					.get(SMFS_BLACK_DOMAIN_TARGET);
+			return b != null && player.hasStatusEffect(b);
+		} catch (Throwable t) {
+			return false;
+		}
+	}
+
+	/**
+	 * 1.20.69：神域刚刚还在显示（5 秒内）且玩家身上仍带 smfs 黑域效果 → 处于关域后的效果宽限期。
+	 * smfs 的 {@code EffectRenderHandler} 见到这个效果就会把雾设成 0.5→16 格的 0.05 黑雾；
+	 * 本模组在这段时间继续用 {@link #applyFogOverride} 断言雾参数（原版雾），不让黑雾回潮。
+	 */
+	private static boolean smfsFogGrace(ClientPlayerEntity player) {
+		if (lastOwnFogMs <= 0L || !hasSmfsBlackEffect(player)) {
+			return false;
+		}
+		long dt = System.currentTimeMillis() - lastOwnFogMs;
+		return dt >= 0L && dt <= SMFS_FOG_GRACE_MS;
+	}
+
+	// ------------------------------------------------------------------
+	// 世界渲染末尾：LAST 只做状态快照，真正的自绘推迟到 WorldRenderer.render 的 RETURN
+	// （见 WorldRendererDomainOverlayMixin：priority 1500 晚于 guiyu 的 1000，
+	//  保证 guiyu 鬼域层先画、我们的穹顶/地面/天幕后画 → 不被它的米黄膜盖掉）
+	// ------------------------------------------------------------------
+
+	private static boolean pendingDraw;
+	private static WorldRenderContext pendingCtx;
+	private static List<DomainClientState.Center> pendingCenters = java.util.Collections.emptyList();
+	private static float pendingStrength;
+
+	private static void deferDraw(WorldRenderContext context, List<DomainClientState.Center> centers, float strength) {
+		pendingDraw = true;
+		pendingCtx = context;
+		pendingCenters = centers;
+		pendingStrength = strength;
+	}
+
+	/** 由 {@code WorldRendererDomainOverlayMixin}（WorldRenderer.render 的 RETURN，priority 1500）调用。 */
+	public static void drawDeferred() {
+		if (!pendingDraw) {
+			return;
+		}
+		pendingDraw = false;
+		WorldRenderContext ctx = pendingCtx;
+		List<DomainClientState.Center> centers = pendingCenters;
+		float strength = pendingStrength;
+		pendingCtx = null;
+		pendingCenters = java.util.Collections.emptyList();
+		if (ctx == null) {
+			return;
+		}
+		guarded("drawDeferred", () -> GodDomainVfx.render(ctx, centers, strength));
+	}
 
 	private static void last(WorldRenderContext context) {
 		MinecraftClient client = MinecraftClient.getInstance();
@@ -314,648 +625,99 @@ public final class DomainRender {
 		}
 		float strength = DomainClientState.strength();
 		if (strength <= 0.01f) {
+			// 强度归零后仍要让自绘管线把开合进度退完（淡出），由 GodDomainVfx 自己判断
+			if (selfDrawEnabled() && GodDomainVfx.active()) {
+				deferDraw(context, java.util.Collections.emptyList(), 0.0f);
+			}
 			return;
 		}
 		Camera camera = context.camera();
 		Vec3d cam = camera.getPos();
-		// guiyu 画域壳在 WorldRenderer#render 的 RETURN（mixin 优先级 1000），
-		// 而我们这个 LAST 比它早 —— 在这里补一次颜色号，正好赶在它读缓存之前。
-		syncPalette();
 		List<DomainClientState.Center> centers = DomainClientState.visible(world, cam);
-		if (centers.isEmpty()) {
-			return;
-		}
-		// 装了 guiyu、开了新鬼域、而且它确实收到了这座玩家域的快照：球壳让给它画。
-		// 快照都没有的话它连渲染循环都进不去，这时候还让位就是「开域什么都没有」。
-		// 金环（地面环 + 域界环）永远是我们画的 —— 这就是「我们辅助一些」。
-		boolean delegate = guiyuOwnsFollow(world);
 		boolean fullDimension = DomainClientState.fullDimension();
-		List<DomainClientState.Center> shells = delegate ? pinnedOnly(centers) : centers;
-		if (!loggedFirst) {
+		if (!loggedFirst && !centers.isEmpty()) {
 			loggedFirst = true;
 			ExistenceOrNothingness.LOGGER.info(
-					"[{}] 神域渲染已介入：{} 座中心，强度 {}，全维度 {}，球壳交给鬼域附属 {}",
+					"[{}] 神域渲染已介入：{} 座中心，强度 {}，全维度 {}，神域渲染：自绘着色器管线（{}）",
 					ExistenceOrNothingness.MOD_ID, centers.size(),
-					String.format(java.util.Locale.ROOT, "%.2f", strength),
-					fullDimension, delegate ? "是" : "否");
+					String.format(Locale.ROOT, "%.2f", strength), fullDimension, GodDomainShaders.modeText());
 		}
+		if (!selfDrawEnabled()) {
+			// -Deon.domain.selfrender=off|guiyu：本模组不画（仅排障用）
+			debugLog(world, cam, centers, strength, false);
+			return;
+		}
+		deferDraw(context, centers, strength);
 
-		// 记下这一帧的雾：画自己的东西时要把雾推开，否则球壳自己会被雾吃掉。
-		// 复用静态缓冲按值拷贝（等价旧的 getShaderFogColor().clone()，但不再每帧 new float[4]）。
-		float fogStart = RenderSystem.getShaderFogStart();
-		float fogEnd = RenderSystem.getShaderFogEnd();
-		System.arraycopy(RenderSystem.getShaderFogColor(), 0, FOG_COLOR_SCRATCH, 0, 4);
-		RenderSystem.setShaderFogStart(1.0E6f);
-		RenderSystem.setShaderFogEnd(1.0E6f + 1.0f);
-		// 初值仅为满足 definite assignment；正常路径会在 try 内重新赋值。
 		boolean inside = false;
-		try {
-			// 复用静态 Matrix4f 做快照拷贝（等价旧的 new Matrix4f(...)，不再每帧分配）。
-			PROJECTION_SCRATCH.set(context.projectionMatrix());
-			RenderSystem.backupProjectionMatrix();
-			RenderSystem.setProjectionMatrix(PROJECTION_SCRATCH, VertexSorter.BY_DISTANCE);
-			// 1.20.1 里「相机旋转」在模型视图矩阵上，「相机平移」由顶点直接用相机相对坐标吸收。
-			// 我们照抄这一帧的世界视图矩阵，顶点写相机相对坐标，就能和地形严丝合缝地对上。
-			VIEW_SCRATCH.set(context.matrixStack().peek().getPositionMatrix());
-			MatrixStack view = RenderSystem.getModelViewStack();
-			view.push();
-			view.peek().getPositionMatrix().set(VIEW_SCRATCH);
-			RenderSystem.applyModelViewMatrix();
-			try {
-				RenderSystem.setShader(GameRenderer::getPositionColorProgram);
-				RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-				RenderSystem.enableBlend();
-				RenderSystem.defaultBlendFunc();
-				RenderSystem.disableCull();
-				RenderSystem.enableDepthTest();
-				RenderSystem.depthMask(false);
-
-				long time = world.getTime();
-
-				for (DomainClientState.Center center : shells) {
-					if (fullDimension && !center.pinned) {
-						// 全维度：随身域已经「没有边界」，不画球壳，只留吞没雾和压黑
-						continue;
-					}
-					drawShell(center, cam, strength, time);
-				}
-				// 金环永远由我们画：既不会和 guiyu 的球壳打架，又是「域展开了」最直观的证据
-				for (DomainClientState.Center center : centers) {
-					drawGroundRing(center, cam, strength, time);
-				}
-			} finally {
-				// 异常路径也要把 3D 段的混合/深度/裁剪、模型栈与投影恢复，避免污染后续帧（#20 P1-3）。
-				// 正常路径下调用顺序与旧代码逐字一致。
-				RenderSystem.depthMask(true);
-				RenderSystem.disableBlend();
-				RenderSystem.enableCull();
-				view.pop();
-				RenderSystem.applyModelViewMatrix();
-				RenderSystem.restoreProjectionMatrix();
+		for (DomainClientState.Center c : centers) {
+			if (c.contains(cam.x, cam.y, cam.z)) {
+				inside = true;
+				break;
 			}
-
-			// 屏幕空间：域内压黑 + 边缘渐晕 + 保底的金色域环
-			// 交给 guiyu 时不叠压黑（它自己有雾），但全维度的吞没压黑是我们独有的，照画
-			inside = delegate ? false : insideAny(centers, cam);
-			drawScreenTint(world, inside, strength);
-			drawNdcRing(centers, cam, VIEW_SCRATCH, PROJECTION_SCRATCH, strength);
-		} finally {
-			// 无论绘制是否抛异常，都把雾恢复到本帧进入时的值（#20 P1-3 路径 A）。
-			RenderSystem.setShaderFogStart(fogStart);
-			RenderSystem.setShaderFogEnd(fogEnd);
-			RenderSystem.setShaderFogColor(FOG_COLOR_SCRATCH[0], FOG_COLOR_SCRATCH[1],
-					FOG_COLOR_SCRATCH[2], FOG_COLOR_SCRATCH[3]);
 		}
-
+		if (fullDimension && DomainClientState.followingIn(DomainClientState.dimensionId(world))) {
+			inside = true;
+		}
 		debugLog(world, cam, centers, strength, inside);
 	}
 
 	// ------------------------------------------------------------------
-	// 保底层：把地面域环自己投影到屏幕空间再画一遍
+	// 诊断日志（每 5 秒一条）
 	// ------------------------------------------------------------------
 
-	/**
-	 * 神域的「金界」不依赖 3D 管线也能看见：把域环的每个点自己乘 MVP 得到 NDC，
-	 * 用屏幕空间画一条金色亮带。
-	 *
-	 * <p>这样做是为了兜底：万一另一条 3D 球壳在某些光影 / 模组组合下被吞掉，
-	 * 玩家至少能看到脚下这一圈金环 —— 它一定在、一定亮、一定跟着域走。
-	 */
-	private static void drawNdcRing(List<DomainClientState.Center> centers, Vec3d cam,
-									Matrix4f view, Matrix4f projection, float strength) {
-		float visible = DomainClientState.Center.visibility();
-		RenderSystem.backupProjectionMatrix();
-		IDENTITY_PROJECTION.identity();
-		RenderSystem.setProjectionMatrix(IDENTITY_PROJECTION, VertexSorter.BY_DISTANCE);
-		MatrixStack stack = RenderSystem.getModelViewStack();
-		stack.push();
-		stack.peek().getPositionMatrix().identity();
-		RenderSystem.applyModelViewMatrix();
-
-		RenderSystem.setShader(GameRenderer::getPositionColorProgram);
-		RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-		RenderSystem.disableDepthTest();
-		RenderSystem.depthMask(false);
-		RenderSystem.enableBlend();
-		RenderSystem.blendFunc(GlStateManager.SrcFactor.SRC_ALPHA, GlStateManager.DstFactor.ONE);
-
-		try {
-			Tessellator tessellator = Tessellator.getInstance();
-			BufferBuilder buffer = tessellator.getBuffer();
-			buffer.begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_COLOR);
-
-			// 端点数组复用静态缓冲（#20 P1-2）；project 内部的 Vector4f 也复用 PROJECT_VEC。
-			float[] p0 = NDC_P0;
-			float[] p1 = NDC_P1;
-			for (DomainClientState.Center center : centers) {
-				double radius = center.visualRadius();
-				if (radius < 1.0) {
-					continue;
-				}
-				double cx = center.rx - cam.x;
-				double cy = center.ry - cam.y + 0.06;
-				double cz = center.rz - cam.z;
-				int steps = 128;
-				for (int i = 0; i < steps; i++) {
-					double a0 = 2.0 * Math.PI * i / steps;
-					double a1 = 2.0 * Math.PI * (i + 1) / steps;
-					if (!project(p0, cx + Math.cos(a0) * radius, cy, cz + Math.sin(a0) * radius,
-							view, projection)
-							|| !project(p1, cx + Math.cos(a1) * radius, cy, cz + Math.sin(a1) * radius,
-							view, projection)
-							|| !onScreen(p0) || !onScreen(p1)) {
-						continue;
-					}
-					// 细亮线 + 外面一圈宽而淡的光
-					ribbon(buffer, p0, p1, 0.0035f, 0.62f * strength * visible);
-					ribbon(buffer, p0, p1, 0.012f, 0.22f * strength * visible);
-				}
-			}
-			tessellator.draw();
-		} finally {
-			// 异常路径同样恢复深度/混合/模型栈/投影（#20 P1-3 路径 A）；正常路径顺序与旧代码一致。
-			RenderSystem.enableDepthTest();
-			RenderSystem.depthMask(true);
-			RenderSystem.defaultBlendFunc();
-			RenderSystem.disableBlend();
-
-			stack.pop();
-			RenderSystem.applyModelViewMatrix();
-			RenderSystem.restoreProjectionMatrix();
-		}
-	}
-
-	/**
-	 * 世界（相机相对）坐标 → NDC；在相机后面返回 false。
-	 *
-	 * <p>复用静态 {@link #PROJECT_VEC}：本方法在 NDC 金环里每段调用 2 次（最多 768 次/帧），
-	 * 旧实现每次 new Vector4f 是热路径分配（#20 P1-1）。调用顺序固定、结果只写 {@code out}，
-	 * 复用同一向量与逐次 new 语义完全等价。
-	 */
-	private static boolean project(float[] out, double x, double y, double z,
-								   Matrix4f view, Matrix4f projection) {
-		Vector4f v = PROJECT_VEC;
-		v.set((float) x, (float) y, (float) z, 1.0f);
-		v.mul(view);
-		v.mul(projection);
-		if (v.w <= 0.05f) {
-			return false;
-		}
-		out[0] = v.x / v.w;
-		out[1] = v.y / v.w;
-		out[2] = v.z / v.w;
-		return true;
-	}
-
-	/**
-	 * 投影点是不是还在「屏幕附近」。
-	 *
-	 * <p>站在域中心时，域环上贴着相机平面（w 很小但为正）的点会被透视放大到
-	 * 几十上百个 NDC 单位，拿它当端点画出来的带子就是铺满屏幕的巨型三角形 ——
-	 * 所以超出屏幕太多（|x|、|y| &gt; 3）的线段整段丢掉。
-	 */
-	private static boolean onScreen(float[] p) {
-		return Math.abs(p[0]) <= 3.0f && Math.abs(p[1]) <= 3.0f;
-	}
-
-	/** 在 NDC 里把一条线段画成有厚度的带子。 */
-	private static void ribbon(BufferBuilder buffer, float[] a, float[] b, float halfWidth,
-							   float alpha) {
-		float dx = b[0] - a[0];
-		float dy = b[1] - a[1];
-		float length = (float) Math.sqrt(dx * dx + dy * dy);
-		float nx;
-		float ny;
-		if (length < 1.0E-6f) {
-			nx = 0.0f;
-			ny = halfWidth;
-		} else {
-			nx = -dy / length * halfWidth;
-			ny = dx / length * halfWidth;
-		}
-		int r = clamp255(GOLD_R);
-		int g = clamp255(GOLD_G);
-		int bCol = clamp255(GOLD_B);
-		int color = clamp255(alpha);
-		vertexNdc(buffer, a[0] + nx, a[1] + ny, r, g, bCol, color);
-		vertexNdc(buffer, a[0] - nx, a[1] - ny, r, g, bCol, color);
-		vertexNdc(buffer, b[0] - nx, b[1] - ny, r, g, bCol, color);
-		vertexNdc(buffer, a[0] + nx, a[1] + ny, r, g, bCol, color);
-		vertexNdc(buffer, b[0] - nx, b[1] - ny, r, g, bCol, color);
-		vertexNdc(buffer, b[0] + nx, b[1] + ny, r, g, bCol, color);
-	}
-
-	private static void vertexNdc(BufferBuilder buffer, float x, float y,
-								  int r, int g, int b, int a) {
-		buffer.vertex(x, y, 0.0).color(r, g, b, a).next();
-	}
-
-	// ------------------------------------------------------------------
-	// 诊断
-	// ------------------------------------------------------------------
-
-	private static void debugLog(ClientWorld world, Vec3d cam,
-								 List<DomainClientState.Center> centers,
+	private static void debugLog(ClientWorld world, Vec3d cam, List<DomainClientState.Center> centers,
 								 float strength, boolean inside) {
-		// 诊断行只给神自己的客户端：域是发给所有人的，但别的玩家没必要
-		// 每 5 秒往自己日志里写一行神域坐标。
-		if (!he.client.GodClientState.isGod()) {
-			return;
-		}
 		long now = System.currentTimeMillis();
 		if (now - lastDebugAt < 5000L) {
 			return;
 		}
+		if (!GodClientState.isGod() && centers.isEmpty() && !GodDomainVfx.active()) {
+			return;
+		}
 		lastDebugAt = now;
-		DomainClientState.Center first = centers.get(0);
-		double distance = Math.sqrt(first.squaredDistanceTo(cam));
-		ExistenceOrNothingness.LOGGER.info(
-				"[{}] [神域] cam=({},{},{}) 最近域 d={} r={} 强度={} 内={} 全维度={} 座数={} 调色板纠正={}",
-				ExistenceOrNothingness.MOD_ID,
-				String.format(java.util.Locale.ROOT, "%.1f", cam.x),
-				String.format(java.util.Locale.ROOT, "%.1f", cam.y),
-				String.format(java.util.Locale.ROOT, "%.1f", cam.z),
-				String.format(java.util.Locale.ROOT, "%.1f", distance),
-				String.format(java.util.Locale.ROOT, "%.1f", first.visualRadius()),
-				String.format(java.util.Locale.ROOT, "%.2f", strength),
-				inside, DomainClientState.fullDimension(), centers.size(), paletteFixes);
-		paletteFixes = 0;
-	}
-
-	// ------------------------------------------------------------------
-	// 球壳
-	// ------------------------------------------------------------------
-
-	private static void drawShell(DomainClientState.Center center, Vec3d cam,
-								 float strength, long time) {
-		double radius = center.visualRadius();
-		if (radius < 1.0) {
-			return;
-		}
-		double cx = center.rx - cam.x;
-		double cy = center.ry - cam.y;
-		double cz = center.rz - cam.z;
-
-		int rows = SHELL_RINGS + 1;
-		int cols = SHELL_SEGS + 1;
-		float[] px = SHELL_X;
-		float[] py = SHELL_Y;
-		float[] pz = SHELL_Z;
-		float[] nY = SHELL_NY;
-		float[] fres = SHELL_FRES;
-
-		for (int i = 0; i < rows; i++) {
-			double lat = Math.PI * i / SHELL_RINGS;
-			double sinLat = Math.sin(lat);
-			double cosLat = Math.cos(lat);
-			for (int j = 0; j < cols; j++) {
-				double lon = 2.0 * Math.PI * j / SHELL_SEGS;
-				double nx = sinLat * Math.cos(lon);
-				double ny = cosLat;
-				double nz = sinLat * Math.sin(lon);
-				int index = i * cols + j;
-				px[index] = (float) (cx + nx * radius);
-				py[index] = (float) (cy + ny * radius);
-				pz[index] = (float) (cz + nz * radius);
-				nY[index] = (float) ny;
-				double length = Math.sqrt(px[index] * px[index] + py[index] * py[index]
-						+ pz[index] * pz[index]);
-				double viewDot = length < 1.0E-4 ? 0.0
-						: Math.abs((nx * px[index] + ny * py[index] + nz * pz[index]) / length);
-				fres[index] = (float) (1.0 - viewDot);
-			}
-		}
-
-		boolean[] backFacing = SHELL_BACK;
-		for (int i = 0; i < SHELL_RINGS; i++) {
-			for (int j = 0; j < SHELL_SEGS; j++) {
-				int a = i * cols + j;
-				int b = (i + 1) * cols + j;
-				int c = (i + 1) * cols + j + 1;
-				int d = i * cols + j + 1;
-				// 相机相对坐标下的四角中心
-				double mx = (px[a] + px[b] + px[c] + px[d]) * 0.25;
-				double my = (py[a] + py[b] + py[c] + py[d]) * 0.25;
-				double mz = (pz[a] + pz[b] + pz[c] + pz[d]) * 0.25;
-				// 球面法线方向 = 四角中心 - 球心（未归一化也能判号）
-				double vx = mx - cx;
-				double vy = my - cy;
-				double vz = mz - cz;
-				// 法线朝外且顺着「相机 → 面」的方向 = 背面（远墙）
-				backFacing[i * SHELL_SEGS + j] = (vx * mx + vy * my + vz * mz) > 0.0;
-			}
-		}
-
-		Tessellator tessellator = Tessellator.getInstance();
-		BufferBuilder buffer = tessellator.getBuffer();
-
-		// 本体：先背面（远墙）再正面（近墙）
-		buffer.begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_COLOR);
-		emitShell(buffer, px, py, pz, nY, fres, backFacing, strength, false);
-		tessellator.draw();
-
-		// 金边：叠加，只在地平线附近亮
-		RenderSystem.blendFunc(GlStateManager.SrcFactor.SRC_ALPHA, GlStateManager.DstFactor.ONE);
-		buffer.begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_COLOR);
-		emitShell(buffer, px, py, pz, nY, fres, backFacing, strength, true);
-		tessellator.draw();
-		RenderSystem.defaultBlendFunc();
-	}
-
-	private static void emitShell(BufferBuilder buffer, float[] px, float[] py, float[] pz,
-								  float[] nY, float[] fres, boolean[] backFacing,
-								  float strength, boolean rim) {
-		int cols = SHELL_SEGS + 1;
-		for (int pass = 0; pass < 2; pass++) {
-			boolean wantBack = pass == 0;
-			for (int i = 0; i < SHELL_RINGS; i++) {
-				for (int j = 0; j < SHELL_SEGS; j++) {
-					if (backFacing[i * SHELL_SEGS + j] != wantBack) {
-						continue;
-					}
-					int a = i * cols + j;
-					int b = (i + 1) * cols + j;
-					int c = (i + 1) * cols + j + 1;
-					int d = i * cols + j + 1;
-					// 两个三角
-					vertex(buffer, a, px, py, pz, nY, fres, strength, rim);
-					vertex(buffer, b, px, py, pz, nY, fres, strength, rim);
-					vertex(buffer, c, px, py, pz, nY, fres, strength, rim);
-					vertex(buffer, a, px, py, pz, nY, fres, strength, rim);
-					vertex(buffer, c, px, py, pz, nY, fres, strength, rim);
-					vertex(buffer, d, px, py, pz, nY, fres, strength, rim);
-				}
-			}
-		}
-	}
-
-	/** 一个顶点：地平线附近亮金，天顶 / 天底偏虚空黑。 */
-	private static void vertex(BufferBuilder buffer, int index, float[] px, float[] py, float[] pz,
-							   float[] nY, float[] fres, float strength, boolean rim) {
-		float ny = nY[index];
-		float band = (float) Math.exp(-(ny * ny) * 10.0f);
-		float core = (float) Math.exp(-(ny * ny) * 90.0f);
-		float visible = DomainClientState.Center.visibility();
-		float r;
-		float g;
-		float b;
-		float alpha;
-		if (rim) {
-			float glow = 0.10f + 0.55f * band + 0.95f * core;
-			glow *= 0.55f + 0.45f * fres[index];
-			r = GOLD_R;
-			g = GOLD_G;
-			b = GOLD_B;
-			alpha = strength * visible * glow;
+		StringBuilder sb = new StringBuilder();
+		sb.append("[神域] cam=(").append((int) cam.x).append(',').append((int) cam.y).append(',').append((int) cam.z).append(')');
+		if (!centers.isEmpty()) {
+			DomainClientState.Center c = centers.get(0);
+			double d = Math.sqrt(c.squaredDistanceTo(cam));
+			sb.append(" 最近域 d=").append(String.format(Locale.ROOT, "%.1f", d))
+					.append(" r=").append(String.format(Locale.ROOT, "%.1f", c.visualRadius()))
+					.append(c.pinned ? "(锚)" : "(随身)");
 		} else {
-			float warm = 0.18f * band + 0.20f * core;
-			r = VOID_R + GOLD_R * warm;
-			g = VOID_G + GOLD_G * warm;
-			b = VOID_B + GOLD_B * warm;
-			alpha = strength * visible * (0.50f + 0.20f * (1.0f - band) + 0.16f * fres[index]);
+			sb.append(" 最近域 无");
 		}
-		buffer.vertex(px[index], py[index], pz[index])
-				.color(clamp255(r), clamp255(g), clamp255(b), clamp255(alpha))
-				.next();
-	}
-
-	// ------------------------------------------------------------------
-	// 地面域环
-	// ------------------------------------------------------------------
-
-	private static void drawGroundRing(DomainClientState.Center center, Vec3d cam,
-									   float strength, long time) {
-		double radius = center.visualRadius();
-		if (radius < 2.0) {
-			return;
-		}
-		double cx = center.rx - cam.x;
-		double cy = center.ry - cam.y + 0.035;
-		double cz = center.rz - cam.z;
-
-		double inner = radius - 2.6;
-		double middle = radius;
-		double outer = radius + 1.1;
-
-		Tessellator tessellator = Tessellator.getInstance();
-		BufferBuilder buffer = tessellator.getBuffer();
-		buffer.begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_COLOR);
-
-		double phase = (time + 0.0) * 0.035;
-		for (int i = 0; i < RING_SEGS; i++) {
-			double a0 = 2.0 * Math.PI * i / RING_SEGS;
-			double a1 = 2.0 * Math.PI * (i + 1) / RING_SEGS;
-			// 缓慢爬行的暗纹
-			double wave0 = 0.62 + 0.38 * Math.sin(a0 * 12.0 + phase);
-			double wave1 = 0.62 + 0.38 * Math.sin(a1 * 12.0 + phase);
-
-			// 内圈（透明）→ 中圈（亮）
-			ringQuad(buffer, cx, cy, cz, inner, middle, a0, a1,
-					0.0f, (float) (0.55 * wave0 * strength),
-					0.0f, (float) (0.55 * wave1 * strength));
-			// 中圈 → 外圈（淡出）
-			ringQuad(buffer, cx, cy, cz, middle, outer, a0, a1,
-					(float) (0.55 * wave0 * strength), 0.0f,
-					(float) (0.55 * wave1 * strength), 0.0f);
-		}
-		tessellator.draw();
-	}
-
-	private static void ringQuad(BufferBuilder buffer, double cx, double cy, double cz,
-								 double r0, double r1, double a0, double a1,
-								 float alpha0, float alpha1, float alpha2, float alpha3) {
-		float x00 = (float) (cx + Math.cos(a0) * r0);
-		float z00 = (float) (cz + Math.sin(a0) * r0);
-		float x01 = (float) (cx + Math.cos(a0) * r1);
-		float z01 = (float) (cz + Math.sin(a0) * r1);
-		float x10 = (float) (cx + Math.cos(a1) * r0);
-		float z10 = (float) (cz + Math.sin(a1) * r0);
-		float x11 = (float) (cx + Math.cos(a1) * r1);
-		float z11 = (float) (cz + Math.sin(a1) * r1);
-		float y = (float) cy;
-
-		buffer.vertex(x00, y, z00).color(clamp255(GOLD_R), clamp255(GOLD_G), clamp255(GOLD_B),
-				clamp255(alpha0)).next();
-		buffer.vertex(x01, y, z01).color(clamp255(GOLD_R), clamp255(GOLD_G), clamp255(GOLD_B),
-				clamp255(alpha1)).next();
-		buffer.vertex(x11, y, z11).color(clamp255(GOLD_R), clamp255(GOLD_G), clamp255(GOLD_B),
-				clamp255(alpha3)).next();
-
-		buffer.vertex(x00, y, z00).color(clamp255(GOLD_R), clamp255(GOLD_G), clamp255(GOLD_B),
-				clamp255(alpha0)).next();
-		buffer.vertex(x11, y, z11).color(clamp255(GOLD_R), clamp255(GOLD_G), clamp255(GOLD_B),
-				clamp255(alpha3)).next();
-		buffer.vertex(x10, y, z10).color(clamp255(GOLD_R), clamp255(GOLD_G), clamp255(GOLD_B),
-				clamp255(alpha2)).next();
-	}
-
-	// ------------------------------------------------------------------
-	// 屏幕空间
-	// ------------------------------------------------------------------
-
-	private static void drawScreenTint(ClientWorld world, boolean inside, float strength) {
-		boolean full = DomainClientState.fullDimension() && isGodWorld(world);
-		float base;
-		float edge;
-		if (full) {
-			base = 0.26f;
-			edge = 0.44f;
-		} else if (inside) {
-			base = 0.16f;
-			edge = 0.38f;
-		} else {
-			return;
-		}
-		base *= strength;
-		edge *= strength;
-
-		RenderSystem.backupProjectionMatrix();
-		IDENTITY_PROJECTION.identity();
-		RenderSystem.setProjectionMatrix(IDENTITY_PROJECTION, VertexSorter.BY_DISTANCE);
-		MatrixStack stack = RenderSystem.getModelViewStack();
-		stack.push();
-		stack.peek().getPositionMatrix().identity();
-		RenderSystem.applyModelViewMatrix();
-
-		RenderSystem.setShader(GameRenderer::getPositionColorProgram);
-		RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-		RenderSystem.disableDepthTest();
-		RenderSystem.depthMask(false);
-		RenderSystem.enableBlend();
-		RenderSystem.defaultBlendFunc();
-
+		sb.append(" 强度=").append(String.format(Locale.ROOT, "%.2f", strength))
+				.append(" 内=").append(inside)
+				.append(" 全维度=").append(DomainClientState.fullDimension())
+				.append(" 座数=").append(centers.size())
+				.append(" 开合=").append(String.format(Locale.ROOT, "%.2f", GodDomainVfx.openT()))
+				.append(" 渲染=").append(selfDrawEnabled() ? "神域渲染：自绘着色器管线(" + GodDomainShaders.modeText() + ")"
+						: ("guiyu".equals(selfRenderMode())
+								? "神域渲染：鬼域附属 guiyu 原生渲染（domain_render_mode=guiyu）"
+								: "神域渲染：已关闭(调试开关 " + selfRenderMode() + ")"));
+		// guiyu 兼容层只读探针：核对「shenyu 调色板 / 快照 / 形状」是否还在、是否仍有双画风险
 		try {
-			Tessellator tessellator = Tessellator.getInstance();
-			BufferBuilder buffer = tessellator.getBuffer();
-			buffer.begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_COLOR);
-
-			// 8x8 网格，逐顶点算「离屏幕中心多远」，中间的底色 + 四周的渐晕一次画完
-			for (int i = 0; i < TINT_GRID; i++) {
-				for (int j = 0; j < TINT_GRID; j++) {
-					float x0 = -1.0f + 2.0f * i / TINT_GRID;
-					float x1 = -1.0f + 2.0f * (i + 1) / TINT_GRID;
-					float y0 = -1.0f + 2.0f * j / TINT_GRID;
-					float y1 = -1.0f + 2.0f * (j + 1) / TINT_GRID;
-					quadAlpha(buffer, x0, y0, x1, y1, base, edge);
-				}
+			String godId = GodClientState.godId;
+			if (godId != null && !godId.isEmpty()) {
+				java.util.UUID id = java.util.UUID.fromString(godId);
+				sb.append(" | guiyu兼容:配色号=").append(he.compat.GuiyuDomainCompat.paletteIndex())
+						.append(" 快照=").append(he.compat.GuiyuDomainCompat.hasPlayerDomainSnapshot(id))
+						.append(" 域色=").append(he.compat.GuiyuDomainCompat.playerDomainColor(id))
+						.append(" 域形状=").append(he.compat.GuiyuDomainCompat.playerDomainHasShape(id))
+						.append(" 形状桥=").append(DomainShapeBridge.isActive() ? "开" : "关")
+						.append(" 本地注入=").append(DomainShapeBridge.isInjectedNow());
 			}
-			tessellator.draw();
-		} finally {
-			// 异常路径同样恢复深度/混合/模型栈/投影（#20 P1-3 路径 A）；正常路径顺序与旧代码一致。
-			RenderSystem.enableDepthTest();
-			RenderSystem.depthMask(true);
-			RenderSystem.disableBlend();
-
-			stack.pop();
-			RenderSystem.applyModelViewMatrix();
-			RenderSystem.restoreProjectionMatrix();
+		} catch (Throwable ignored) {
+			// 诊断字段失败不影响渲染
 		}
-	}
-
-	private static void quadAlpha(BufferBuilder buffer, float x0, float y0, float x1, float y1,
-								  float base, float edge) {
-		vertexAlpha(buffer, x0, y0, base, edge);
-		vertexAlpha(buffer, x1, y0, base, edge);
-		vertexAlpha(buffer, x1, y1, base, edge);
-		vertexAlpha(buffer, x0, y0, base, edge);
-		vertexAlpha(buffer, x1, y1, base, edge);
-		vertexAlpha(buffer, x0, y1, base, edge);
-	}
-
-	private static void vertexAlpha(BufferBuilder buffer, float x, float y, float base, float edge) {
-		float radial = Math.max(Math.abs(x), Math.abs(y));
-		float t = MathHelper.clamp((radial - 0.45f) / 0.55f, 0.0f, 1.0f);
-		float alpha = (base + edge * t) * 255.0f;
-		buffer.vertex(x, y, 0.0)
-				.color(0, 0, 0, clamp255(alpha / 255.0f))
-				.next();
-	}
-
-	// ------------------------------------------------------------------
-	// 工具
-	// ------------------------------------------------------------------
-
-	/**
-	 * 只留钉在信标上的那几座（这几座 guiyu 不画网格，得我们自己补外壳）。
-	 *
-	 * <p>复用静态 {@link #PINNED_SCRATCH}：结果只在本帧 {@code last()} 内顺序迭代、不逃逸，
-	 * 替代 delegate=true 时每帧 new ArrayList（#20 P1-2）。
-	 */
-	private static List<DomainClientState.Center> pinnedOnly(List<DomainClientState.Center> centers) {
-		PINNED_SCRATCH.clear();
-		for (DomainClientState.Center center : centers) {
-			if (center.pinned) {
-				PINNED_SCRATCH.add(center);
-			}
+		String msg = sb.toString();
+		if (!msg.equals(loggedMode)) {
+			// 状态变化必打一条；其余每 5 秒一条
+			loggedMode = msg;
+			ExistenceOrNothingness.LOGGER.info("[{}] {}", ExistenceOrNothingness.MOD_ID, msg);
+		} else {
+			ExistenceOrNothingness.LOGGER.info("[{}] {}", ExistenceOrNothingness.MOD_ID, msg);
 		}
-		return PINNED_SCRATCH;
-	}
-
-	/**
-	 * 这一帧 guiyu 是不是<b>真的</b>在画随身域。
-	 *
-	 * <p>光看「装了 guiyu + 开了新鬼域」不够：还得它确实收到了这座玩家域的快照。
-	 * 收不到快照它连渲染循环都进不去，这时候我们还让位，画面上就什么都没有了
-	 * —— 那正是「随身域根本没展开」的样子。所以每 10 tick 复查一次，
-	 * 没有快照就把球壳拿回来自己画。
-	 */
-	private static boolean guiyuOwnsFollow(ClientWorld world) {
-		if (world == null) {
-			return false;
-		}
-		// 用单调墙钟而不是 world.getTime()：后者每存档从 0/存档值起算，同 JVM 切到时间更小的
-		// 新档时差值为负，缓存会一直命中上一档决策（最坏约 50000 tick ≈ 42 分钟），期间
-		// 随身域球壳既不画、guiyu 那边也无快照（P2-2）。
-		long now = Util.getMeasuringTimeMs();
-		if (snapshotCheckAt >= 0 && now - snapshotCheckAt < SNAPSHOT_CHECK_INTERVAL_MS) {
-			return snapshotCheckResult;
-		}
-		snapshotCheckAt = now;
-		boolean result = false;
-		if (GuiyuDomainCompat.delegatesRendering()) {
-			String id = he.client.GodClientState.godId;
-			if (id != null && !id.isEmpty()) {
-				try {
-					result = GuiyuDomainCompat.hasPlayerDomainSnapshot(java.util.UUID.fromString(id));
-				} catch (Throwable ignored) {
-					result = false;
-				}
-			}
-		}
-		snapshotCheckResult = result;
-		if (result != lastOwned) {
-			lastOwned = result;
-			ExistenceOrNothingness.LOGGER.info(
-					"[{}] 随身域球壳：{}（guiyu 那边{}这座玩家域）",
-					ExistenceOrNothingness.MOD_ID,
-					result ? "交给鬼域附属" : "由本模组自己画",
-					result ? "已经收到" : "还没收到");
-		}
-		return result;
-	}
-
-	/** 相机是不是在这几座域里的任意一座内。 */
-	private static boolean insideAny(List<DomainClientState.Center> centers, Vec3d cam) {
-		for (DomainClientState.Center center : centers) {
-			if (center.contains(cam.x, cam.y, cam.z)) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	/**
-	 * 这座维度是不是神所在的那座（用来决定「全维度 / 失去边界」的画面）。
-	 *
-	 * <p>判据是「本维度里有没有随身域」，而不是「我是不是神」：全维度是一座
-	 * 覆盖整座维度的域，别人站在里面也要看到同样的压黑，但别人不该因此被当成神。
-	 */
-	private static boolean isGodWorld(ClientWorld world) {
-		// 走 DomainClientState 的维度 id 缓存，避免 drawScreenTint 每帧 getValue().toString() 新建字符串。
-		return world != null && DomainClientState.followingIn(DomainClientState.dimensionId(world));
-	}
-
-	private static int clamp255(float value) {
-		return Math.max(0, Math.min(255, Math.round(value * 255.0f)));
 	}
 }

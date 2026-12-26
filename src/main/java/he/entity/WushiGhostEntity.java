@@ -1,5 +1,6 @@
 package he.entity;
 
+import he.compat.GuiyuDomainCompat;
 import he.skill.SenseState;
 import com.xie.smfs.entity.GhostEntity;
 import net.minecraft.entity.EntityType;
@@ -157,5 +158,24 @@ public class WushiGhostEntity extends GhostEntity {
 	@Override
 	public boolean shouldAttackPlayer(PlayerEntity player) {
 		return isValidTarget(player);
+	}
+
+	/**
+	 * 1.20.70：野生无视鬼有自己的黑域（smfs {@code ghostDomainLevel = 1}），
+	 * 服务端每 20 tick 把等级写进 guiyu 的实体等级表（guiyu 自己不会读 smfs 字段；
+	 * 不写的话 guiyu 按默认 3.0 处理，1 级域反而压过玩家 2 级无视域）。
+	 */
+	@Override
+	public void tick() {
+		super.tick();
+		if (!this.getWorld().isClient() && this.age % 20 == 0) {
+			GuiyuDomainCompat.syncGhostEntityTier(this, this.getGhostDomainLevel());
+		}
+	}
+
+	@Override
+	public void onRemoved() {
+		GuiyuDomainCompat.clearGhostEntityTier(this);
+		super.onRemoved();
 	}
 }

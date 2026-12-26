@@ -14,7 +14,6 @@ import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
-import net.minecraft.util.math.Vec3d;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -186,10 +185,6 @@ public final class WuwoBorrow {
 		// 用一次失我之后玩家半秒按一下的键全被吞，直到重开客户端才恢复。
 		ModNetworking.sendWuwoControl(player, 0, false);
 		ModNetworking.sendWuwoUnstable(player, UNSTABLE_TICKS);
-	}
-
-	public static boolean isActive(ServerPlayerEntity player) {
-		return player != null && ACTIVE.containsKey(player.getUuid());
 	}
 
 	public static void forget(UUID uuid) {

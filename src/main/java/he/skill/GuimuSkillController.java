@@ -11,7 +11,6 @@ import he.ExistenceOrNothingness;
 import he.compat.GuiyuDomainCompat;
 import he.entity.EchoEntity;
 import he.network.ModNetworking;
-import he.registry.ModEffects;
 import he.skill.memory.MemoryAccess;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -19,7 +18,6 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.damage.DamageSource;
-import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.server.MinecraftServer;
@@ -784,23 +782,6 @@ public final class GuimuSkillController {
 			}
 		}
 		return -1;
-	}
-
-	/** 这个玩家现在的主鬼是不是鬼母。 */
-	public static boolean isMainGuimu(PlayerEntity player) {
-		TameableItemAPI api = ExistenceOrNothingness.tameable();
-		if (api == null || player == null) {
-			return false;
-		}
-		try {
-			int slot = MainGhostManager.getMainGhostSlot(player);
-			if (slot < 0) {
-				return false;
-			}
-			return ExistenceOrNothingness.GUIMU_GHOST.equals(api.getGhostTypeInSlot(player, slot));
-		} catch (Throwable t) {
-			return false;
-		}
 	}
 
 	private static boolean requireDomain(ServerPlayerEntity player) {

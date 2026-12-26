@@ -104,20 +104,6 @@ public final class MemoryLineState {
 		return count(owner) > 0;
 	}
 
-	/** 这个玩家是否已经给这个宿主记过线。 */
-	public static boolean hasHost(UUID owner, UUID host) {
-		List<Line> list = LINES.get(owner);
-		if (list == null) {
-			return false;
-		}
-		for (Line line : list) {
-			if (line.host().equals(host)) {
-				return true;
-			}
-		}
-		return false;
-	}
-
 	/**
 	 * 用掉一条线：这个宿主的所有线一起消失（共用一份记忆）。
 	 *
@@ -187,12 +173,6 @@ public final class MemoryLineState {
 
 	public static boolean isPending(UUID player) {
 		return player != null && PENDING.contains(player);
-	}
-
-	/** 只清内存，不写盘（调试 / 停服用）。 */
-	public static void clearRuntime() {
-		LINES.clear();
-		PENDING.clear();
 	}
 
 	// ------------------------------------------------------------------

@@ -45,12 +45,6 @@ public final class WatchStreamConfig {
 	/** 复用的 RGBA 缓冲池大小 = 队列容量 + 编码中 + 抓帧中。 */
 	public static final int BUFFER_POOL_SIZE = FRAME_QUEUE_CAPACITY + 2;
 
-	/** 抓帧限速上限（与 {@code WatchSettings.MAX_FPS} 对齐；实际帧率由 WatchSettings.fps 决定）。 */
-	public static final int CAPTURE_MAX_FPS = 60;
-
-	/** 抓帧最小间隔（纳秒），超过设定 fps 时跳过本次抓帧，不硬锁渲染线程。 */
-	public static final long CAPTURE_INTERVAL_NANOS = 1_000_000_000L / CAPTURE_MAX_FPS;
-
 	// ------------------------------------------------------------------
 	// 观看端重组（契约 §4：丢片 / 乱序丢弃整帧，不阻塞后续）
 	// ------------------------------------------------------------------
@@ -77,21 +71,6 @@ public final class WatchStreamConfig {
 	// 天幕板（契约 §4：主人记忆维度中心上方 y+35，16:9，宽 12 格，Y 轴 billboard 略下倾）
 	// ------------------------------------------------------------------
 
-	/** 天幕板中心 X（记忆维度中心 (0,67,0)）。 */
-	public static final double PANEL_CENTER_X = 0.0;
-
-	/** 天幕板中心 Z。 */
-	public static final double PANEL_CENTER_Z = 0.0;
-
-	/** 主人记忆维度中心 Y：A 线 {@code GuimuBaseDimensions} 类注释明确「维度中心 (0,67,0)」。 */
-	public static final double MEMORY_DIMENSION_CENTER_Y = 67.0;
-
-	/** 天幕板相对维度中心的高度偏移（y+35）。 */
-	public static final double PANEL_Y_OFFSET = 35.0;
-
-	/** 天幕板中心 Y = 67 + 35 = 102。 */
-	public static final double PANEL_CENTER_Y = MEMORY_DIMENSION_CENTER_Y + PANEL_Y_OFFSET;
-
 	/** 天幕板宽度（格）。 */
 	public static final double PANEL_WIDTH_BLOCKS = 12.0;
 
@@ -100,9 +79,6 @@ public final class WatchStreamConfig {
 
 	/** 暗色边框相对屏幕每侧外扩的格数。 */
 	public static final double PANEL_BORDER_EXTRA = 0.45;
-
-	/** Y 轴 billboard 之后的轻微下倾角度（度，正值让面板法线略朝下，朝向下方观看者）。 */
-	public static final double PANEL_TILT_DEGREES = 12.0;
 
 	/** 世界空间文字缩放：MC 文字以像素为单位，乘该系数换算成格。 */
 	public static final float PANEL_TEXT_SCALE = 0.05f;

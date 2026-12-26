@@ -24,7 +24,13 @@ public abstract class PlayerGuiXiangNbtMixin implements GuiXiangCarrier {
 	private static final String EON_GUIXIANG_KEY = "eon_guixiang";
 
 	@Unique
+	private static final String EON_GUIXIANG_ROSTER_KEY = "eon_guixiang_roster";
+
+	@Unique
 	private NbtCompound eon$guiXiangData = new NbtCompound();
+
+	@Unique
+	private NbtCompound eon$guiXiangRoster = new NbtCompound();
 
 	@Override
 	public NbtCompound eon$getGuiXiangData() {
@@ -36,10 +42,23 @@ public abstract class PlayerGuiXiangNbtMixin implements GuiXiangCarrier {
 		this.eon$guiXiangData = data == null ? new NbtCompound() : data.copy();
 	}
 
+	@Override
+	public NbtCompound eon$getGuiXiangRoster() {
+		return this.eon$guiXiangRoster;
+	}
+
+	@Override
+	public void eon$setGuiXiangRoster(NbtCompound data) {
+		this.eon$guiXiangRoster = data == null ? new NbtCompound() : data.copy();
+	}
+
 	@Inject(method = "writeCustomDataToNbt", at = @At("TAIL"))
 	private void eon$writeGuiXiang(NbtCompound nbt, CallbackInfo ci) {
 		if (!this.eon$guiXiangData.isEmpty()) {
 			nbt.put(EON_GUIXIANG_KEY, this.eon$guiXiangData.copy());
+		}
+		if (!this.eon$guiXiangRoster.isEmpty()) {
+			nbt.put(EON_GUIXIANG_ROSTER_KEY, this.eon$guiXiangRoster.copy());
 		}
 	}
 
@@ -47,6 +66,9 @@ public abstract class PlayerGuiXiangNbtMixin implements GuiXiangCarrier {
 	private void eon$readGuiXiang(NbtCompound nbt, CallbackInfo ci) {
 		this.eon$guiXiangData = nbt.contains(EON_GUIXIANG_KEY)
 				? nbt.getCompound(EON_GUIXIANG_KEY).copy()
+				: new NbtCompound();
+		this.eon$guiXiangRoster = nbt.contains(EON_GUIXIANG_ROSTER_KEY)
+				? nbt.getCompound(EON_GUIXIANG_ROSTER_KEY).copy()
 				: new NbtCompound();
 	}
 }

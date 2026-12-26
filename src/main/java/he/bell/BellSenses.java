@@ -5,6 +5,7 @@ import he.registry.ModEffects;
 import he.skill.SenseState;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.entity.effect.StatusEffect;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
@@ -21,8 +22,10 @@ import net.minecraft.util.Identifier;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -55,6 +58,8 @@ public final class BellSenses {
 
 	/** key = uuid + "|" + mode。 */
 	private static final Map<String, Sense> ACTIVE = new HashMap<>();
+	/** 每个连接只预热一次缓存的玩家；断线后移除，重连再预热。 */
+	private static final Set<UUID> WARMED = new HashSet<>();
 	private static StatusEffect smfsDeafness;
 	private static boolean smfsLookedUp;
 
@@ -62,7 +67,12 @@ public final class BellSenses {
 	}
 
 	public static void init() {
-		ServerLifecycleEvents.SERVER_STARTED.register(server -> ACTIVE.clear());
+		ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+			ACTIVE.clear();
+			WARMED.clear();
+		});
+		ServerPlayConnectionEvents.DISCONNECT.register(
+				(handler, server) -> WARMED.remove(handler.player.getUuid()));
 		ServerTickEvents.END_SERVER_TICK.register(BellSenses::tick);
 	}
 
@@ -147,10 +157,16 @@ public final class BellSenses {
 	private static void tick(MinecraftServer server) {
 		long now = System.currentTimeMillis();
 
-		// 重登/重启后把在线玩家的存档状态重新装进缓存
+		// 重登/重启后把在线玩家的存档状态重新装进缓存；每个连接只预热一次
 		for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
-			active(player, BellMode.VISION.id());
-			active(player, BellMode.HEARING.id());
+			if (WARMED.add(player.getUuid())) {
+				active(player, BellMode.VISION.id());
+				active(player, BellMode.HEARING.id());
+			}
+		}
+
+		if (ACTIVE.isEmpty()) {
+			return;
 		}
 
 		for (Sense sense : new ArrayList<>(ACTIVE.values())) {

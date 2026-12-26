@@ -1,7 +1,6 @@
 package he.skill.memory;
 
 import com.xie.smfs.api.TameableItemAPI;
-import com.xie.smfs.entity.GhostEntity;
 import he.ExistenceOrNothingness;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -21,7 +20,6 @@ import net.minecraft.entity.EntityPose;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.mob.MobEntity;
-import net.minecraft.entity.decoration.ArmorStandEntity;
 import net.minecraft.entity.boss.dragon.EnderDragonEntity;
 import net.minecraft.entity.mob.WardenEntity;
 import net.minecraft.entity.boss.WitherEntity;
@@ -38,7 +36,6 @@ import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.ActionResult;
 import net.minecraft.util.Hand;
-import net.minecraft.util.Identifier;
 import net.minecraft.util.TypedActionResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
@@ -339,15 +336,16 @@ public final class MemoryRecorder {
 			Box box = new Box(owner.getX() - RADIUS, owner.getY() - MemoryVolume.RADIUS_Y,
 					owner.getZ() - RADIUS, owner.getX() + RADIUS,
 					owner.getY() + MemoryVolume.RADIUS_Y, owner.getZ() + RADIUS);
-			int entityTracks = countEntityTracks(open.segment);
+			int[] entityTracks = { countEntityTracks(open.segment) };
+			int[] totalFrames = { countTotalFrames(open.segment) };
 			for (MobEntity entity : open.world.getEntitiesByClass(MobEntity.class, box,
 					MemoryRecorder::recordableMob)) {
 				boolean known = open.segment.track(entity.getUuid().toString()) != null;
-				if (!known && entityTracks >= MAX_ENTITY_TRACKS) {
+				if (!known && entityTracks[0] >= MAX_ENTITY_TRACKS) {
 					continue;
 				}
-				if (appendEntityTrack(open.segment, entity) && !known) {
-					entityTracks++;
+				if (appendEntityTrack(open.segment, entity, entityTracks, totalFrames) && !known) {
+					entityTracks[0]++;
 				}
 			}
 		}
@@ -380,22 +378,27 @@ public final class MemoryRecorder {
 		return count;
 	}
 
-	private static boolean appendEntityTrack(MemorySegment segment, MobEntity entity) {
-		if (segment == null || entity == null) {
-			return false;
-		}
+	private static int countTotalFrames(MemorySegment segment) {
 		int total = 0;
 		for (MemorySegment.Track track : segment.tracks) {
 			total += track.frames.size();
 		}
-		if (total >= MAX_TOTAL_TRACK_FRAMES) {
+		return total;
+	}
+
+	private static boolean appendEntityTrack(MemorySegment segment, MobEntity entity,
+			int[] entityTracks, int[] totalFrames) {
+		if (segment == null || entity == null) {
+			return false;
+		}
+		if (totalFrames[0] >= MAX_TOTAL_TRACK_FRAMES) {
 			return false;
 		}
 		String key = entity.getUuid().toString();
 		MemorySegment.Track track = segment.track(key);
 		boolean created = false;
 		if (track == null) {
-			if (countEntityTracks(segment) >= MAX_ENTITY_TRACKS
+			if (entityTracks[0] >= MAX_ENTITY_TRACKS
 					|| segment.tracks.size() >= MAX_TRACKS) {
 				return false;
 			}
@@ -417,6 +420,7 @@ public final class MemoryRecorder {
 		frame.pitch = entity.getPitch();
 		frame.flags = entity.isInvisible() ? MemorySegment.FLAG_INVISIBLE : 0;
 		track.frames.add(frame);
+		totalFrames[0]++;
 		return created;
 	}
 

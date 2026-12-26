@@ -126,26 +126,4 @@ public final class GuimuRevival {
 			return 0;
 		}
 	}
-
-	/** 当前复苏值 / 所需复苏值；没驾驭返回 null。 */
-	public static int[] progress(PlayerEntity player) {
-		TameableItemAPI api = ExistenceOrNothingness.tameable();
-		if (api == null || player == null) {
-			return null;
-		}
-		int slot = GuimuSkillController.ghostSlot(player);
-		if (slot < 0) {
-			return null;
-		}
-		try {
-			int cur = api.getGhostSlotRevivalDegree(player, slot);
-			int required = api.getGhostSlotRequiredRevivalDegree(player, slot);
-			if (required <= 0) {
-				required = DEFAULT_REQUIRED;
-			}
-			return new int[]{cur, required};
-		} catch (Throwable t) {
-			return null;
-		}
-	}
 }

@@ -132,12 +132,6 @@ public final class GuimuSkillLock {
 		return lock.ghostType().equals(currentGhostType(player));
 	}
 
-	/** 当前被封的技能序号；没封返回 0。 */
-	public static int lockedSkill(PlayerEntity player) {
-		Lock lock = liveLock(player);
-		return lock == null ? 0 : lock.skill();
-	}
-
 	/** 当前被封的鬼类型；没封返回空串。 */
 	public static String lockedGhostType(PlayerEntity player) {
 		Lock lock = liveLock(player);

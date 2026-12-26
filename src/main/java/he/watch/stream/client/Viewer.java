@@ -185,18 +185,6 @@ public final class Viewer {
 		return textureId;
 	}
 
-	public int width() {
-		return width;
-	}
-
-	public int height() {
-		return height;
-	}
-
-	public long streamId() {
-		return streamId;
-	}
-
 	/** 客户端主线程：注销回调、停解码线程、删纹理、清状态。 */
 	void stop() {
 		running = false;

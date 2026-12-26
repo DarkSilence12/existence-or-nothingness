@@ -12,11 +12,8 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
-import net.minecraft.client.render.VertexConsumerProvider;
-import net.minecraft.client.render.entity.EntityRenderer;
 import net.minecraft.client.render.entity.EntityRendererFactory;
 import net.minecraft.client.render.entity.ItemEntityRenderer;
-import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.util.Identifier;
 import software.bernie.geckolib.model.GeoModel;
 import software.bernie.geckolib.renderer.GeoEntityRenderer;
@@ -30,20 +27,46 @@ import software.bernie.geckolib.renderer.GeoEntityRenderer;
 @Environment(EnvType.CLIENT)
 public class ExistenceOrNothingnessClient implements ClientModInitializer {
 
-	/** 无念鬼：模型 / 动画借用本体通用鬼，贴图是本模组自己的。 */
-	private static final Identifier WUNIAN_MODEL = new Identifier("smfs", "geo/ghost.geo.json");
+	/**
+	 * 无念鬼 · 借相 · 沉眸（遮天版）：本模组自带的独立模型（1.20.63 由 Wunian-Eclipse.bbmodel 转换而来）。
+	 * 源 bbmodel 是 Blockbench 5 工程（骨骼元数据在顶层 groups 数组，outliner 只有 uuid/isOpen/children），
+	 * 正面朝 +Z（白瓷面具脸 borrowed / 泪痕 tear 在 +Z，披发 tail / 衣摆 coat 在 -Z），转换时做 Ry180 归一化再标准烘焙。
+	 * 落地基准：鞋底 sole y=0.235 px（--ground-y 0.235）；--scale 1.0（含伞总高约 4.44 格，本体约 3.56 格）。
+	 * geo 1024×1024 UV 空间，贴图 1024×1024 RGB 无 alpha（cutout）。
+	 * 动画键：idle(7.2s loop) / walk(←move 2.4s loop，smfs 控制器走路) / attack(3.2s once，断念)，
+	 * 另有别名 move(loop 2.4s) / eclipse(4.4s once，遮天·红伞攻击)。
+	 */
+	private static final Identifier WUNIAN_MODEL =
+			new Identifier(ExistenceOrNothingness.MOD_ID, "geo/wunian_ghost.geo.json");
 	private static final Identifier WUNIAN_TEXTURE =
 			new Identifier(ExistenceOrNothingness.MOD_ID, "textures/entity/wunian_ghost.png");
 	private static final Identifier WUNIAN_ANIMATION =
-			new Identifier("smfs", "animations/ghost_entity.animation.json");
+			new Identifier(ExistenceOrNothingness.MOD_ID, "animations/wunian_ghost.animation.json");
 
-	/** 无形鬼：模型 / 动画同样借用本体通用鬼，贴图是本模组自己的。 */
+	/**
+	 * 无形鬼 · 墨影 V3：本模组自带的独立模型（1.20.60 由 WuxingGui-Ink-V3.bbmodel 转换而来）。
+	 * 源 bbmodel 正面朝 +Z（眼睛/脸在 +Z，墨丝拖在 -Z），转换时做 Ry180 归一化再标准烘焙。
+	 * geo 1024×1024 UV 空间，贴图 1024×1024 RGB 全不透明（原样解出，cutout 即可）。
+	 * 动画键 idle / walk(←glide) / attack(←slash)，另带 glide / slash / grasp / recoil 别名。
+	 */
+	private static final Identifier WUXING_MODEL =
+			new Identifier(ExistenceOrNothingness.MOD_ID, "geo/wuxing_ghost.geo.json");
 	private static final Identifier WUXING_TEXTURE =
 			new Identifier(ExistenceOrNothingness.MOD_ID, "textures/entity/wuxing_ghost.png");
+	private static final Identifier WUXING_ANIMATION =
+			new Identifier(ExistenceOrNothingness.MOD_ID, "animations/wuxing_ghost.animation.json");
 
-	/** 无我鬼：模型 / 动画同样借用本体通用鬼，贴图是本模组自己的。 */
+	/**
+	 * 无我鬼：本模组自带的独立模型（1.20.59 由「无我鬼」WuWoGui_refined_animated.bbmodel 转换而来）。
+	 * 源 bbmodel 本身正面朝 -Z（兜帽眼睛在 -Z 一侧、背缝在 +Z），与 GeckoLib 烘焙空间一致，未做 Ry180。
+	 * geo 256×256 UV 空间，贴图 512×512（原图像素 2× 密度，原样解出）。
+	 */
+	private static final Identifier WUWO_MODEL =
+			new Identifier(ExistenceOrNothingness.MOD_ID, "geo/wuwo_ghost.geo.json");
 	private static final Identifier WUWO_TEXTURE =
 			new Identifier(ExistenceOrNothingness.MOD_ID, "textures/entity/wuwo_ghost.png");
+	private static final Identifier WUWO_ANIMATION =
+			new Identifier(ExistenceOrNothingness.MOD_ID, "animations/wuwo_ghost.animation.json");
 
 	/** 无视鬼：本模组自带的独立模型（由「无视鬼-Java重构版.bbmodel」转换而来）。 */
 	private static final Identifier WUSHI_MODEL =
@@ -78,9 +101,15 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 		he.client.GodHud.register();
 		// 鬼相不再单独做 HUD：化相状态直接显示在本体驾驭面板的主鬼槽上
 		// （目标鬼驾驭物 + 「（鬼相）」后缀，点开就是复制到的技能）。
+		// 客户端配置（config/existence_or_nothingness_client.json → domain_render_mode=eon|guiyu）
+		he.client.EonClientConfig.load();
 		// 神域：客户端只负责「画」——几何从服务端来，渲染全是我们自己的
 		he.client.domain.DomainClientState.init();
+		// 1.20.61：神域专属 GLSL core shader 先登记，再挂渲染入口（画面主导权完全在本模组）
+		he.client.domain.GodDomainShaders.register();
 		he.client.domain.DomainRender.register();
+		// 神域域形状「八芒神冕」→ guiyu 形状缓存：1.20.61 起默认停用（仅 -Deon.domain.guiyuShape=true 启用）
+		he.client.domain.DomainShapeBridge.register();
 		// 抬头鬼这类「有域标记、没域等级」的鬼，本体照样会画一颗黑球，这里在客户端藏掉
 		GhostDomainVisualFilter.register();
 		// 记忆投影：客户端侧（观看面板 / 同意征询 / 抓帧 / 天幕板）
@@ -159,6 +188,9 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 		resetQuietly(WuwoClientState::reset);
 		resetQuietly(EchoTrackerClient::clear);
 		resetQuietly(he.client.domain.DomainClientState::reset);
+		// 神域域形状注入（guiyu DomainShapeStore 内存覆盖）也是静态状态：换存档 / 断线必须还原，
+		// 不然下一份存档里 guiyu 的域主形状缓存还挂着上一档的「八芒神冕」。
+		resetQuietly(he.client.domain.DomainShapeBridge::reset);
 		// DomainRender 的 guiyu 委托缓存 / 声音边沿 / 首帧日志是静态字段，换存档必须复位，
 		// 否则旧档的委托决策会沿单调墙钟缓存窗口之外残留（P2-2/P3-2）。
 		resetQuietly(he.client.domain.DomainRender::reset);
@@ -292,7 +324,7 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 		GhostRendererAPI api = ExistenceOrNothingness.renderer();
 		if (api != null) {
 			try {
-				// 模型 / 动画借用本体通用鬼，贴图用本模组自己的 —— 保证两种注册路径外观一致
+				// 模型 / 动画 / 贴图 全部用本模组无念鬼独立资源（1.20.63 起不再借用本体通用鬼）—— 保证两种注册路径外观一致
 				registered = api.registerWithCustomResources(ModEntities.WUNIAN_GHOST,
 						new GhostRendererAPI.ResourceProvider() {
 							@Override
@@ -309,6 +341,12 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 							public Identifier getAnimationResource(GhostEntity entity) {
 								return WUNIAN_ANIMATION;
 							}
+
+							@Override
+							public boolean isTranslucent(GhostEntity entity) {
+								// 贴图 1024×1024 RGB 无 alpha（全不透明），cutout 渲染
+								return false;
+							}
 						});
 			} catch (Throwable t) {
 				ExistenceOrNothingness.LOGGER.warn("[{}] GhostRendererAPI 注册无念鬼失败",
@@ -316,16 +354,16 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 			}
 		}
 		if (!registered) {
-			// 兜底：本体通用鬼模型 + 本模组的无念鬼贴图（缺贴图只会变紫黑，不会崩）
+			// 兜底：同样使用无念鬼自己的模型 / 贴图 / 动画
 			EntityRendererRegistry.register(ModEntities.WUNIAN_GHOST, WunianGhostRenderer::new);
-			ExistenceOrNothingness.LOGGER.info("[{}] 已使用通用鬼模型注册无念鬼",
+			ExistenceOrNothingness.LOGGER.info("[{}] 已使用无念鬼独立模型注册",
 					ExistenceOrNothingness.MOD_ID);
 		}
 	}
 
 	/**
-	 * 无形鬼的渲染器：模型 / 动画借用本体通用鬼，贴图用本模组自己的
-	 * （淡灰、几乎透明的轮廓）。
+	 * 无形鬼的渲染器：本模组自带的独立模型 / 贴图 / 动画（1.20.60 起不再借用本体通用鬼）。
+	 * 动画键 idle / walk / attack 对齐本体 GhostEntity 控制器，另带 glide / slash / grasp / recoil 别名。
 	 */
 	private void registerWuxingRenderer() {
 		boolean registered = false;
@@ -336,7 +374,7 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 						new GhostRendererAPI.ResourceProvider() {
 							@Override
 							public Identifier getModelResource(GhostEntity entity) {
-								return WUNIAN_MODEL;
+								return WUXING_MODEL;
 							}
 
 							@Override
@@ -346,7 +384,13 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 
 							@Override
 							public Identifier getAnimationResource(GhostEntity entity) {
-								return WUNIAN_ANIMATION;
+								return WUXING_ANIMATION;
+							}
+
+							@Override
+							public boolean isTranslucent(GhostEntity entity) {
+								// 贴图 1024×1024 RGB 全不透明（alpha 全 255，无半透明墨影），cutout 渲染
+								return false;
 							}
 						});
 			} catch (Throwable t) {
@@ -355,14 +399,17 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 			}
 		}
 		if (!registered) {
-			// 兜底：本体通用鬼模型 + 本模组的无形鬼贴图（缺贴图只会变紫黑，不会崩）
+			// 兜底：同样使用无形鬼自己的模型 / 贴图 / 动画
 			EntityRendererRegistry.register(ModEntities.WUXING_GHOST, WuxingGhostRenderer::new);
-			ExistenceOrNothingness.LOGGER.info("[{}] 已使用通用鬼模型注册无形鬼",
+			ExistenceOrNothingness.LOGGER.info("[{}] 已使用无形鬼独立模型注册",
 					ExistenceOrNothingness.MOD_ID);
 		}
 	}
 
-	/** 无我鬼的渲染器：本体通用鬼模型 + 本模组的无我鬼贴图。 */
+	/**
+	 * 无我鬼的渲染器：本模组自带的独立模型 / 贴图 / 动画（1.20.59 起不再借用本体通用鬼）。
+	 * 动画键 idle / walk / attack 对齐本体 GhostEntity 控制器，另带 move / cast / hurt / death 别名。
+	 */
 	private void registerWuwoRenderer() {
 		boolean registered = false;
 		GhostRendererAPI api = ExistenceOrNothingness.renderer();
@@ -372,7 +419,7 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 						new GhostRendererAPI.ResourceProvider() {
 							@Override
 							public Identifier getModelResource(GhostEntity entity) {
-								return WUNIAN_MODEL;
+								return WUWO_MODEL;
 							}
 
 							@Override
@@ -382,7 +429,13 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 
 							@Override
 							public Identifier getAnimationResource(GhostEntity entity) {
-								return WUNIAN_ANIMATION;
+								return WUWO_ANIMATION;
+							}
+
+							@Override
+							public boolean isTranslucent(GhostEntity entity) {
+								// 贴图 alpha 是 0/255 二值（无半透明像素），用 cutout 渲染
+								return false;
 							}
 						});
 			} catch (Throwable t) {
@@ -391,9 +444,9 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 			}
 		}
 		if (!registered) {
-			// 兜底：本体通用鬼模型 + 本模组的无我鬼贴图
+			// 兜底：同样使用无我鬼自己的模型 / 贴图 / 动画
 			EntityRendererRegistry.register(ModEntities.WUWO_GHOST, WuwoGhostRenderer::new);
-			ExistenceOrNothingness.LOGGER.info("[{}] 已使用通用鬼模型注册无我鬼",
+			ExistenceOrNothingness.LOGGER.info("[{}] 已使用无我鬼独立模型注册",
 					ExistenceOrNothingness.MOD_ID);
 		}
 	}
@@ -450,11 +503,10 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 	}
 
 	/**
-	 * 无念鬼的兜底渲染器：本体通用鬼模型 + 本模组的贴图。
+	 * 无念鬼的兜底渲染器：直接引用本模组自己的无念鬼模型 / 贴图 / 动画（1.20.63 起不再借用本体通用鬼）。
 	 *
 	 * <p>和无闻鬼一样，本体 {@code GhostRendererAPI} 在客户端初始化阶段
-	 * 经常还没注册，这个兜底保证无念鬼至少能以厉鬼外观出现。
-	 * 贴图放在本模组里，方便单独调色（模型直接借用本体的）。
+	 * 经常还没注册，这个兜底保证无念鬼仍以同一套原模外观出现。
 	 */
 	private static class WunianGhostRenderer extends GeoEntityRenderer<GhostEntity> {
 
@@ -479,10 +531,10 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 	}
 
 	/**
-	 * 无形鬼的兜底渲染器：本体通用鬼模型 + 本模组的贴图。
+	 * 无形鬼的兜底渲染器：直接引用本模组自己的无形鬼模型 / 贴图 / 动画。
 	 *
-	 * <p>和无念鬼一样，本体 {@code GhostRendererAPI} 在客户端初始化阶段
-	 * 经常还没注册，这个兜底保证无形鬼至少能以厉鬼外观出现。
+	 * <p>本体 {@code GhostRendererAPI} 在客户端初始化阶段经常还没注册，
+	 * 这个兜底保证无形鬼在主路径不可用时仍以同一套独立模型外观出现。
 	 */
 	private static class WuxingGhostRenderer extends GeoEntityRenderer<GhostEntity> {
 
@@ -490,7 +542,7 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 			super(context, new GeoModel<>() {
 				@Override
 				public Identifier getModelResource(GhostEntity entity) {
-					return WUNIAN_MODEL;
+					return WUXING_MODEL;
 				}
 
 				@Override
@@ -500,14 +552,17 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 
 				@Override
 				public Identifier getAnimationResource(GhostEntity entity) {
-					return WUNIAN_ANIMATION;
+					return WUXING_ANIMATION;
 				}
 			});
 		}
 	}
 
 	/**
-	 * 无我鬼的兜底渲染器：本体通用鬼模型 + 本模组的贴图。
+	 * 无我鬼的兜底渲染器：直接引用本模组自己的无我鬼模型 / 贴图 / 动画。
+	 *
+	 * <p>本体 {@code GhostRendererAPI} 在客户端初始化阶段经常还没注册，
+	 * 这个兜底保证无我鬼在主路径不可用时仍以同一套独立模型外观出现。
 	 */
 	private static class WuwoGhostRenderer extends GeoEntityRenderer<GhostEntity> {
 
@@ -515,7 +570,7 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 			super(context, new GeoModel<>() {
 				@Override
 				public Identifier getModelResource(GhostEntity entity) {
-					return WUNIAN_MODEL;
+					return WUWO_MODEL;
 				}
 
 				@Override
@@ -525,40 +580,9 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 
 				@Override
 				public Identifier getAnimationResource(GhostEntity entity) {
-					return WUNIAN_ANIMATION;
+					return WUWO_ANIMATION;
 				}
 			});
-		}
-	}
-
-	/**
-	 * 实在没有模型时的最低保底渲染器（只显示名字牌，不画模型）。
-	 * 需要的话把上面换成这个即可。
-	 */
-	@SuppressWarnings("unused")
-	private static class MinimalRenderer extends EntityRenderer<GhostEntity> {
-
-		private static final Identifier EMPTY = new Identifier("minecraft", "textures/misc/white.png");
-
-		MinimalRenderer(EntityRendererFactory.Context context) {
-			super(context);
-			this.shadowRadius = 0.5f;
-		}
-
-		@Override
-		public Identifier getTexture(GhostEntity entity) {
-			return EMPTY;
-		}
-
-		@Override
-		public void render(GhostEntity entity, float yaw, float tickDelta, MatrixStack matrices,
-						   VertexConsumerProvider vertexConsumers, int light) {
-			super.render(entity, yaw, tickDelta, matrices, vertexConsumers, light);
-		}
-
-		@Override
-		protected boolean hasLabel(GhostEntity entity) {
-			return true;
 		}
 	}
 
@@ -645,8 +669,28 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 					String hint = buf.readString();
 					int revival = buf.readVarInt();
 					boolean main = buf.readBoolean();
+					boolean existenceAnomaly = buf.readBoolean();
 					client.execute(() -> GuiXiangClientState.apply(active, type, level, remaining,
-							unmasked, redLevel, hint, revival, main));
+							unmasked, redLevel, hint, revival, main, existenceAnomaly));
+				});
+
+		ClientPlayNetworking.registerGlobalReceiver(ModNetworking.S2C_GUIXIANG_ROSTER,
+				(client, handler, buf, sender) -> {
+					he.skill.GuiXiangPanelUi.Snapshot snapshot;
+					try {
+						snapshot = he.skill.GuiXiangPanelUi.readSnapshot(buf);
+					} catch (Throwable throwable) {
+						he.ExistenceOrNothingness.LOGGER.warn("[{}] 鬼相化相面板快照解析失败，已丢弃",
+								he.ExistenceOrNothingness.MOD_ID, throwable);
+						return;
+					}
+					client.execute(() -> {
+						if (client.currentScreen instanceof GuiXiangPanelScreen screen) {
+							screen.updateSnapshot(snapshot);
+						} else {
+							client.setScreen(new GuiXiangPanelScreen(snapshot));
+						}
+					});
 				});
 
 		ClientPlayNetworking.registerGlobalReceiver(ModNetworking.S2C_GUIMU_AWAKENED,
@@ -702,7 +746,6 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 								x, y, z, health, food, xpLevel, day, timeOfDay));
 					}
 					client.execute(() -> {
-						MemoryLineClientState.apply(entries, pending);
 						client.setScreen(new MemoryLineUi(entries, pending));
 					});
 				});

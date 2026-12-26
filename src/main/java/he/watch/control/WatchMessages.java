@@ -31,7 +31,6 @@ public final class WatchMessages {
 	public static final String REASON_REJECTED = "watch.reason.rejected";
 	public static final String REASON_CANCELLED = "watch.reason.cancelled";
 	public static final String REASON_STREAM_UNAVAILABLE = "watch.reason.stream_unavailable";
-	public static final String REASON_STREAM_FAILED = "watch.reason.stream_failed";
 	public static final String REASON_NOT_OWNER = "watch.reason.not_owner";
 	public static final String REASON_INVALID_REQUEST = "watch.reason.invalid_request";
 	public static final String REASON_VIEWER_LEFT_DIMENSION = "watch.reason.viewer_left_dimension";
@@ -42,20 +41,15 @@ public final class WatchMessages {
 	public static final String REASON_VIEWER_DISCONNECT = "watch.reason.viewer_disconnect";
 	public static final String REASON_OWNER_DISCONNECT = "watch.reason.owner_disconnect";
 	public static final String REASON_STOPPED = "watch.reason.stopped";
-	public static final String REASON_UNKNOWN = "watch.reason.unknown";
 
 	// ---------------- 即时提示键 ----------------
 	public static final String MSG_REQUEST_SENT = "watch.msg.request_sent";
-	/** 主人收到观看请求时的纯文本提示（兼容旧入口；当前聊天栏发送可点击同意行）。 */
-	public static final String MSG_OWNER_CONSENT_HINT = "watch.msg.owner_consent_hint";
 	public static final String MSG_CONSENT_RECEIVED = "watch.msg.consent_received";
 	public static final String MSG_ACCEPTED_WAIT_START = "watch.msg.accepted_wait_start";
 	public static final String MSG_OWNER_ACCEPTED = "watch.msg.owner_accepted";
 	public static final String MSG_STARTED_VIEWER = "watch.msg.started_viewer";
 	public static final String MSG_STARTED_OWNER = "watch.msg.started_owner";
-	public static final String MSG_STOPPED = "watch.msg.stopped";
 	public static final String MSG_REQUEST_IN_PROGRESS = "watch.msg.request_in_progress";
-	public static final String MSG_STREAMING_HINT = "watch.msg.streaming_hint";
 	/** 主人视角：自己拒绝了申请（服务端双向回同一 reason，客户端按角色换文案）。 */
 	public static final String MSG_OWNER_DENIED = "watch.msg.owner_denied";
 	/** 主人视角：申请超时。 */
@@ -101,7 +95,6 @@ public final class WatchMessages {
 	public static final String SCREEN_SETTINGS_OWNER_STREAMING = "watch.screen.settings.owner_streaming";
 	public static final String SCREEN_SETTINGS_PRESET_LABEL = "watch.screen.settings.preset_label";
 	public static final String SCREEN_SETTINGS_PRESET_BUTTON = "watch.screen.settings.preset_button";
-	public static final String SCREEN_SETTINGS_FPS = "watch.screen.settings.fps";
 	public static final String SCREEN_SETTINGS_BANDWIDTH = "watch.screen.settings.bandwidth";
 	public static final String SCREEN_SETTINGS_LOAD = "watch.screen.settings.load";
 	public static final String SCREEN_SETTINGS_LOAD_HINT = "watch.screen.settings.load_hint";
@@ -136,7 +129,6 @@ public final class WatchMessages {
 	public static final String LOAD_VERY_HIGH = "watch.load.very_high";
 
 	public static final String CMD_EXPIRED = "watch.cmd.expired";
-	public static final String CMD_UNKNOWN = "watch.cmd.unknown";
 
 	private WatchMessages() {
 	}
@@ -166,7 +158,7 @@ public final class WatchMessages {
 		}
 	}
 
-	/** 档位 → lang 键（不直接用 {@link WatchPreset#displayName()} 的硬编码中文）。 */
+	/** 档位 → lang 键。 */
 	public static String presetNameKey(WatchPreset preset) {
 		return switch (preset) {
 			case SMOOTH -> "watch.preset.smooth";

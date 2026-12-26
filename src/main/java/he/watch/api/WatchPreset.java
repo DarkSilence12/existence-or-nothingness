@@ -48,14 +48,4 @@ public enum WatchPreset {
 		}
 		return values[ordinal];
 	}
-
-	/** 界面上显示的名字。 */
-	public String displayName() {
-		return switch (this) {
-			case SMOOTH -> "流畅";
-			case BALANCED -> "均衡";
-			case CLEAR -> "清晰";
-			case HD -> "高清";
-		};
-	}
 }

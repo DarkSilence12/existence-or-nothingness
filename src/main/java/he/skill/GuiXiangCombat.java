@@ -2,7 +2,6 @@ package he.skill;
 
 import com.xie.smfs.damage.ModDamageSources;
 import com.xie.smfs.entity.GhostEntity;
-import he.ExistenceOrNothingness;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.damage.DamageSource;

@@ -131,14 +131,16 @@ public class ZhangHeEntity extends GhostMasterEntity {
 			he.ExistenceOrNothingness.LOGGER.info(
 					"[EON] 张和被移除：reason={} pos={} dead={} hp={}",
 					this.getRemovalReason(), this.getBlockPos(), this.isDead(), this.getHealth());
+			he.compat.GuiyuDomainCompat.clearGhostEntityTier(this);
 		}
 		super.onRemoved();
 	}
 
 	@Override
 	public void tick() {
-		if (!this.getWorld().isClient() && this.age % 20 == 0) {
-			he.ExistenceOrNothingness.LOGGER.info(
+		if (!this.getWorld().isClient() && this.age % 20 == 0
+				&& he.ExistenceOrNothingness.LOGGER.isDebugEnabled()) {
+			he.ExistenceOrNothingness.LOGGER.debug(
 					"[EON] 张和 tick 起点 age={} hp={}/{} dead={} removed={}",
 					this.age, this.getHealth(), this.getMaxHealth(), this.isDead(), this.isRemoved());
 		}
@@ -155,9 +157,14 @@ public class ZhangHeEntity extends GhostMasterEntity {
 
 		// P3 末尾：血量 <15% 停止攻击，下一 tick 死亡。
 		if (this.age % 20 == 0) {
-			he.ExistenceOrNothingness.LOGGER.info(
-					"[EON] 张和 tick age={} hp={}/{} dead={} removed={}",
-					this.age, this.getHealth(), this.getMaxHealth(), this.isDead(), this.isRemoved());
+			// 1.20.70：张和存活期的鬼域等级（2 级）写进 guiyu 实体等级表；
+			// guiyu 不会读 smfs 的 ghostDomainLevel，不写就按默认 3.0 算。
+			he.compat.GuiyuDomainCompat.syncGhostEntityTier(this, this.getGhostDomainLevel());
+			if (he.ExistenceOrNothingness.LOGGER.isDebugEnabled()) {
+				he.ExistenceOrNothingness.LOGGER.debug(
+						"[EON] 张和 tick age={} hp={}/{} dead={} removed={}",
+						this.age, this.getHealth(), this.getMaxHealth(), this.isDead(), this.isRemoved());
+			}
 		}
 		if (this.getHealth() < this.getMaxHealth() * 0.15F && !this.isDead()) {
 			this.setTarget(null);

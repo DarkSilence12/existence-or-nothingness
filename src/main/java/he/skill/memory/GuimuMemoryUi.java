@@ -33,6 +33,16 @@ public final class GuimuMemoryUi {
 	public static final byte ACTION_OTHER = 2;
 	/** 面板「刷新」：重新校验并发最新快照。 */
 	public static final byte ACTION_REFRESH = 3;
+	/**
+	 * 面板「记忆入侵」：打开旧记忆时间线面板（{@link MemoryUi#open}）。
+	 *
+	 * <p>1.20.68：在此之前 {@link MemoryUi#open} 只能从聊天口令「记忆入侵」与调试命令进入，
+	 * 鬼母潜行袭击 / 潜行+J 打开的本面板里没有入口。现在补一个按钮：服务端在这里再校验一次
+	 * 「存在异类 + 驾驭鬼母」后转交 {@link MemoryUi#open}（内部自带
+	 * {@link MemoryRecorder#isEnabled} 校验，若已在记忆中则退出并下发行动栏提示；
+	 * 否则下发 {@code S2C_MEMORY_OVERVIEW}，客户端切到旧记忆时间线面板）。</p>
+	 */
+	public static final byte ACTION_OPEN_INVASION = 4;
 
 	/** 他人基地行：在线玩家 + 访问权限 + 双方待处理申请。 */
 	public record OtherPlayer(String name, UUID uuid, boolean allowed,
@@ -53,6 +63,10 @@ public final class GuimuMemoryUi {
 			return;
 		}
 		try {
+			// 1.20.54：鬼母潜行袭击仅限「存在异类」；非异类不打开面板、不分配地块、不弹选线。
+			if (!MemoryAccess.requireExistenceAnomaly(player)) {
+				return;
+			}
 			if (!MemoryAccess.hasGuimu(player)) {
 				player.sendMessage(Text.literal("你还没有驾驭鬼母").formatted(Formatting.GRAY), true);
 				return;
@@ -92,6 +106,10 @@ public final class GuimuMemoryUi {
 		try {
 			switch (action) {
 				case ACTION_ENTER_OWN -> {
+					// 主动进入自己的记忆基地：仅存在异类可用。
+					if (!MemoryAccess.requireExistenceAnomaly(player)) {
+						return;
+					}
 					if (!MemoryAccess.hasGuimu(player)) {
 						player.sendMessage(Text.literal("你还没有驾驭鬼母").formatted(Formatting.GRAY), true);
 						return;
@@ -100,22 +118,51 @@ public final class GuimuMemoryUi {
 					sendSnapshot(player, buildSnapshot(player));
 				}
 				case ACTION_LEAVE -> {
+					// 离开属于收尾动作，不做异类门禁；非异类（如被同意后进入他人基地）也能正常退出。
 					if (GuimuMemoryBase.isInside(player)) {
 						GuimuMemoryBase.exit(player);
 					} else if (GuimuMemoryAccess.isInOtherMemory(player)) {
 						// A3：访客在别人的真实基地 / 镜像副本里，走访问层返回点退出
 						GuimuMemoryAccess.exitOther(player);
 					}
-					sendSnapshot(player, buildSnapshot(player));
+					// 只有存在异类才回发面板快照，避免非异类借 ACTION_LEAVE 绕过潜行+J 面板门禁。
+					if (MemoryAccess.isExistenceAnomaly(player)) {
+						sendSnapshot(player, buildSnapshot(player));
+					}
 				}
 				case ACTION_OTHER -> {
+					// 主动查看/申请他人记忆：仅存在异类可用（handleOtherAction 内部再兜底一次）。
+					if (!MemoryAccess.requireExistenceAnomaly(player)) {
+						return;
+					}
 					GuimuMemoryAccess.handleOtherAction(player);
 					sendSnapshot(player, buildSnapshot(player));
 				}
 				case ACTION_REFRESH -> {
+					if (!MemoryAccess.requireExistenceAnomaly(player)) {
+						return;
+					}
 					if (MemoryAccess.hasGuimu(player)) {
 						sendSnapshot(player, buildSnapshot(player));
 					}
+				}
+				case ACTION_OPEN_INVASION -> {
+					// 1.20.68 面板「记忆入侵」：与聊天口令「记忆入侵」走同一个入口 MemoryUi.open。
+					// 门禁在这里再校验一次（面板打开时校验过，但动作包可能来自旧面板 / 状态已变化）：
+					// 非存在异类 → 灰字提示拒绝；没有驾驭鬼母 → 提示拒绝。
+					if (!MemoryAccess.requireExistenceAnomaly(player)) {
+						return;
+					}
+					if (!MemoryAccess.hasGuimu(player)) {
+						player.sendMessage(Text.literal("你还没有驾驭鬼母").formatted(Formatting.GRAY), true);
+						return;
+					}
+					// MemoryUi.open 内部：已在记忆中 → 退出并提示「已退出记忆」；
+					// 否则再校验 MemoryRecorder.isEnabled（存在异类 + 鬼母 / 调试白名单）并下发 S2C_MEMORY_OVERVIEW，
+					// 客户端收到后切到 MemoryPanelScreen（旧记忆时间线）。
+					MemoryUi.open(player);
+					ExistenceOrNothingness.LOGGER.info("[{}] 记忆面板「记忆入侵」：{}（已转交 MemoryUi.open）",
+							ExistenceOrNothingness.MOD_ID, player.getName().getString());
 				}
 				default -> { }
 			}

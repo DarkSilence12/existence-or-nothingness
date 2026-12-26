@@ -137,7 +137,8 @@ public final class GodNet {
 			case "whitelist_ghost_remove" -> whitelistGhostRemove(player, text);
 			// 面板「抹除」页：世界抹除总开关 / 单条追溯开关
 			case "sweep" -> {
-				BlockErasure.setSweepOnLoad(arg == 1);
+				// 总开关打开时：清空旧游标并主动把当前已加载区块入队重扫（不是只翻标志位）
+				BlockErasure.setSweepOnLoad(arg == 1, player.getServer());
 				player.sendMessage(Text.literal(arg == 1
 						? "世界抹除：开（新加载的区块也会清掉已抹方块）"
 						: "世界抹除：关（只清点过的那一片）").formatted(arg == 1
@@ -148,6 +149,8 @@ public final class GodNet {
 			case "sweep_type" -> {
 				boolean on = arg == 1;
 				if (GodStore.setSweep(text, on)) {
+					// 名单变化：旧游标失效，已加载区块从头重扫；停止追溯则该类型不再匹配
+					BlockErasure.onSweepSetChanged(player.getServer());
 					player.sendMessage(Text.literal((on ? "开始追溯清理：" : "已停止追溯：") + text),
 							true);
 				}

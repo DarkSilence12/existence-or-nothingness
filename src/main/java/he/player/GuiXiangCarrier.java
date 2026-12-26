@@ -21,4 +21,14 @@ public interface GuiXiangCarrier {
 
 	/** 覆盖鬼相残留数据。 */
 	void eon$setGuiXiangData(NbtCompound data);
+
+	/**
+	 * 鬼相「化相过」厉鬼名册（独立于 {@link #eon$getGuiXiangData()}）。
+	 *
+	 * <p>名册不会在解除化相 / 重登 / 死亡 / 复活时被清空；没有时返回空 compound。
+	 */
+	NbtCompound eon$getGuiXiangRoster();
+
+	/** 覆盖鬼相名册数据。 */
+	void eon$setGuiXiangRoster(NbtCompound data);
 }

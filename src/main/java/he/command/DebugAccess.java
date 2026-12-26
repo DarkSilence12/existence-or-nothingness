@@ -3,6 +3,7 @@ package he.command;
 import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.server.network.ServerPlayerEntity;
 
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -22,10 +23,21 @@ import java.util.UUID;
  */
 public final class DebugAccess {
 
-	/** 唯一允许使用调试命令的玩家。 */
+	/** 作者主账号。 */
 	public static final UUID OWNER = UUID.fromString("37e89a27-5413-41b0-a158-f10e14fc9411");
 
+	/** 额外允许使用调试命令的玩家。 */
+	public static final UUID OWNER_ALT = UUID.fromString("9a282b22-ceda-4497-b24f-1a674807cf49");
+
+	/** 允许使用调试命令的玩家 UUID 集合。 */
+	public static final Set<UUID> ALLOWED = Set.of(OWNER, OWNER_ALT);
+
 	private DebugAccess() {
+	}
+
+	/** 该 UUID 的玩家是否在白名单内。 */
+	public static boolean isAllowed(UUID uuid) {
+		return uuid != null && ALLOWED.contains(uuid);
 	}
 
 	/** 这个命令来源能不能用 /changhe。 */
@@ -35,7 +47,7 @@ public final class DebugAccess {
 		}
 		ServerPlayerEntity player = source.getPlayer();
 		if (player != null) {
-			return OWNER.equals(player.getUuid());
+			return isAllowed(player.getUuid());
 		}
 		// 控制台 / 命令方块：没有玩家实体，本来就只有能开控制台的人用得到
 		return source.getEntity() == null;

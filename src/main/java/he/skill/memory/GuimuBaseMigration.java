@@ -2,7 +2,6 @@ package he.skill.memory;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import he.ExistenceOrNothingness;
 import he.util.JsonFiles;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.block.Block;
@@ -14,7 +13,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.WorldSavePath;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.world.chunk.ChunkStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -167,10 +165,9 @@ public final class GuimuBaseMigration {
 		/** ABORTED 时已逆序回滚的目标坐标数；其它状态为 0。 */
 		public final int rolledBack;
 		public final String reason;
-		public final Marker marker;
 
 		Result(UUID owner, Status status, int plotIndex, int blocks, int blockEntities,
-			   int rolledBack, String reason, Marker marker) {
+			   int rolledBack, String reason) {
 			this.owner = owner;
 			this.status = status;
 			this.plotIndex = plotIndex;
@@ -178,11 +175,6 @@ public final class GuimuBaseMigration {
 			this.blockEntities = blockEntities;
 			this.rolledBack = rolledBack;
 			this.reason = reason;
-			this.marker = marker;
-		}
-
-		public boolean succeeded() {
-			return status == Status.MIGRATED || status == Status.SKIPPED;
 		}
 	}
 
@@ -248,11 +240,6 @@ public final class GuimuBaseMigration {
 	/** 该 owner 是否已有成功迁移标记。 */
 	public static boolean isMigrated(UUID owner) {
 		return owner != null && MARKERS.containsKey(owner);
-	}
-
-	/** 读回某 owner 的标记（无则 null）。 */
-	public static Marker markerOf(UUID owner) {
-		return owner == null ? null : MARKERS.get(owner);
 	}
 
 	private static void load(MinecraftServer server) {
@@ -369,11 +356,11 @@ public final class GuimuBaseMigration {
 	/** 按 owner 当前地块索引迁移（无旧地块记录返回 {@link Status#NO_PLOT}）。 */
 	public static Result migrateOwner(MinecraftServer server, UUID owner) {
 		if (server == null || owner == null) {
-			return new Result(owner, Status.NO_WORLD, -1, 0, 0, 0, "server/owner null", null);
+			return new Result(owner, Status.NO_WORLD, -1, 0, 0, 0, "server/owner null");
 		}
 		int index = GuimuMemoryPlot.existingIndex(owner);
 		if (index < 0) {
-			return new Result(owner, Status.NO_PLOT, -1, 0, 0, 0, "无旧地块记录", null);
+			return new Result(owner, Status.NO_PLOT, -1, 0, 0, 0, "无旧地块记录");
 		}
 		return migrateOwner(server, owner, index);
 	}
@@ -381,7 +368,7 @@ public final class GuimuBaseMigration {
 	/** 迁移指定 owner 的指定地块（索引来自 {@link GuimuMemoryPlot}，不硬编码 UUID）。 */
 	public static Result migrateOwner(MinecraftServer server, UUID owner, int plotIndex) {
 		if (server == null || owner == null) {
-			return new Result(owner, Status.NO_WORLD, plotIndex, 0, 0, 0, "server/owner null", null);
+			return new Result(owner, Status.NO_WORLD, plotIndex, 0, 0, 0, "server/owner null");
 		}
 		GuimuMemoryPlot.Plot plot = GuimuMemoryPlot.plot(plotIndex);
 
@@ -392,19 +379,19 @@ public final class GuimuBaseMigration {
 					LOG_PREFIX, owner, plotIndex, existing.blocks(), existing.blockEntities(),
 					existing.migratedAt());
 			return new Result(owner, Status.SKIPPED, plotIndex, existing.blocks(),
-					existing.blockEntities(), 0, "已有成功标记", existing);
+					existing.blockEntities(), 0, "已有成功标记");
 		}
 
 		// 2) 源：旧共享维度 guimu_memory（get 会按需创建，与旧进出路径同一入口）
 		ServerWorld source = GuimuMemoryBase.get(server);
 		if (source == null) {
-			return abort(owner, plotIndex, "源维度 guimu_memory 不可用", 0, null);
+			return abort(owner, plotIndex, "源维度 guimu_memory 不可用", 0);
 		}
 		// 3) 目标：owner 的持久维度 guimu_base_<uuid>（get 会按需创建 / 读回磁盘区块）
 		ServerWorld target = GuimuBaseDimensions.get(server, owner);
 		if (target == null) {
 			return abort(owner, plotIndex, "目标维度 guimu_base_" + owner.toString().replace("-", "") + " 不可用",
-					0, null);
+					0);
 		}
 
 		// 4) 强制加载源地块与目标站点的全部区块，避免未加载区块读到空气 / 写入被丢弃
@@ -419,7 +406,7 @@ public final class GuimuBaseMigration {
 							+ "（目标维度站点已有方块，拒绝覆盖且不写完成标记；如确认要用旧地块覆盖，请先备份并清空/删除该目标维度或移除旧地块记录后重启）",
 					LOG_PREFIX, owner, plotIndex, targetNonAir, GuimuBaseDimensions.keyFor(owner).getValue());
 			return new Result(owner, Status.SKIPPED_TARGET_OCCUPIED, plotIndex, 0, 0, 0,
-					"目标维度站点已有方块（非空=" + targetNonAir + "），拒绝覆盖", null);
+					"目标维度站点已有方块（非空=" + targetNonAir + "），拒绝覆盖");
 		}
 		if (resuming) {
 			LOGGER.info("{} resume(in-progress) owner={} targetNonAir={}（上次迁移未完成，继续覆盖收敛）",
@@ -532,7 +519,7 @@ public final class GuimuBaseMigration {
 			save();
 			LOGGER.info("{} done owner={} blocks={} blockEntities={} marker={}",
 					LOG_PREFIX, owner, blocks, blockEntities, FILE_NAME);
-			return new Result(owner, Status.MIGRATED, plotIndex, blocks, blockEntities, 0, null, marker);
+			return new Result(owner, Status.MIGRATED, plotIndex, blocks, blockEntities, 0, null);
 		} catch (Throwable throwable) {
 			int rolledBack = rollback(target, journal);
 			IN_PROGRESS.remove(owner);
@@ -540,7 +527,7 @@ public final class GuimuBaseMigration {
 			LOGGER.error("{} abort owner={} plot=#{} reason={} rolledBack={}（不写完成标记；源维度只读未改动）",
 					LOG_PREFIX, owner, plotIndex, throwable.toString(), rolledBack, throwable);
 			return new Result(owner, Status.ABORTED, plotIndex, blocks, blockEntities,
-					rolledBack, throwable.toString(), null);
+					rolledBack, throwable.toString());
 		}
 	}
 
@@ -552,12 +539,6 @@ public final class GuimuBaseMigration {
 	public static BlockPos toTargetPos(GuimuMemoryPlot.Plot plot, BlockPos oldPos) {
 		return new BlockPos(oldPos.getX() - plot.centerX(), oldPos.getY(),
 				oldPos.getZ() - plot.centerZ());
-	}
-
-	/** 新基地坐标 → 旧地块坐标（逆映射）。 */
-	public static BlockPos toSourcePos(GuimuMemoryPlot.Plot plot, BlockPos targetPos) {
-		return new BlockPos(targetPos.getX() + plot.centerX(), targetPos.getY(),
-				targetPos.getZ() + plot.centerZ());
 	}
 
 	// ------------------------------------------------------------------
@@ -593,11 +574,10 @@ public final class GuimuBaseMigration {
 		return restored;
 	}
 
-	private static Result abort(UUID owner, int plotIndex, String reason, int rolledBack,
-								Marker marker) {
+	private static Result abort(UUID owner, int plotIndex, String reason, int rolledBack) {
 		LOGGER.error("{} abort owner={} plot=#{} reason={} rolledBack={}（未开始写入 / 世界不可用，不写标记）",
 				LOG_PREFIX, owner, plotIndex, reason, rolledBack);
-		return new Result(owner, Status.ABORTED, plotIndex, 0, 0, rolledBack, reason, marker);
+		return new Result(owner, Status.ABORTED, plotIndex, 0, 0, rolledBack, reason);
 	}
 
 	/** 统计目标地块区域内的非空气方块数（R-A4-1 目标非空防护用）。 */

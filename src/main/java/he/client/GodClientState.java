@@ -28,7 +28,6 @@ public final class GodClientState {
 	/** 信标域的默认半径（和随身域分开设）。 */
 	public static int beaconRadius = 64;
 	public static String declaration = "";
-	public static int beaconCount;
 	public static int erasedCount;
 	public static boolean ending;
 	/** 神域总开关（面板「神域」页那个按钮）。 */
@@ -83,7 +82,7 @@ public final class GodClientState {
 			int radius = buf.readInt();
 			int beaconRadius = buf.readInt();
 			String declaration = buf.readString(64);
-			int beacons = buf.readInt();
+			buf.readInt(); // 信标域数量：客户端不展示，只读包保持顺序
 			int erased = buf.readInt();
 			boolean ending = buf.readBoolean();
 			String godId = buf.readString(64);
@@ -99,7 +98,6 @@ public final class GodClientState {
 				GodClientState.radius = radius;
 				GodClientState.beaconRadius = beaconRadius;
 				GodClientState.declaration = declaration;
-				GodClientState.beaconCount = beacons;
 				GodClientState.erasedCount = erased;
 				GodClientState.ending = ending;
 				GodClientState.godId = godId;
@@ -209,7 +207,6 @@ public final class GodClientState {
 		radius = 64;
 		beaconRadius = 64;
 		declaration = "";
-		beaconCount = 0;
 		erasedCount = 0;
 		ending = false;
 		domainOn = true;

@@ -161,14 +161,6 @@ public final class WuwenHearingClient {
 	// 感受状态
 	// ------------------------------------------------------------------
 
-	public static boolean isPerceptionActive() {
-		return perceptionTicks > 0;
-	}
-
-	public static int perceptionTicks() {
-		return perceptionTicks;
-	}
-
 	/** 服务端下发感受时长。 */
 	public static void applyPerception(int ticks) {
 		if (ticks > 0) {

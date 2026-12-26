@@ -87,10 +87,6 @@ public final class GuiXiangServerWindow {
 		return window == null ? null : window.level;
 	}
 
-	public static boolean isActive(PlayerEntity player) {
-		return get(player) != null;
-	}
-
 	/** 化相结束 / 断线时立刻清掉窗口，别把临时主鬼带出化相。 */
 	public static void clear(PlayerEntity player) {
 		if (player != null) {

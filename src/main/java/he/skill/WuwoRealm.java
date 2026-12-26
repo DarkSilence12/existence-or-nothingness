@@ -2,11 +2,9 @@ package he.skill;
 
 import he.ExistenceOrNothingness;
 import he.bell.BellActions;
-import he.bell.BellEnergy;
 import he.player.SelfCarrier;
 import net.minecraft.block.BlockState;
 import net.minecraft.item.ItemStack;
-import net.minecraft.particle.ParticleTypes;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.registry.RegistryKeys;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -121,9 +119,6 @@ public final class WuwoRealm {
 
 	/** 已经丢失的玩家：uuid -> 记录。 */
 	private static final Map<UUID, Lost> LOST = new HashMap<>();
-
-	/** 允许「离开无我之境」一次的白名单（救援 / 管理员 restore 用）。 */
-	private static final java.util.Set<UUID> ESCAPE_ALLOWED = new java.util.HashSet<>();
 
 	/** 本进程里已经铺好唤回桥的维度（重启即作废，靠近端抽查重新确认）。 */
 	private static final java.util.Set<RegistryKey<World>> BRIDGE_BUILT = new java.util.HashSet<>();
@@ -564,14 +559,7 @@ public final class WuwoRealm {
 		if (target == null || REALM.equals(target.getRegistryKey())) {
 			return false;
 		}
-		return ESCAPE_ALLOWED.remove(player.getUuid()) == false;
-	}
-
-	/** 放行一次「离开无我之境」（救援 / restore）。 */
-	public static void allowEscape(ServerPlayerEntity player) {
-		if (player != null) {
-			ESCAPE_ALLOWED.add(player.getUuid());
-		}
+		return true;
 	}
 
 	/**

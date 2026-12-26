@@ -23,5 +23,15 @@ public final class DomainPalette {
 					 float[] edge, float[] wall, float[] scan, float[] scanBoost,
 					 float[] bloom, float[] flame) {
 		}
+
+		/**
+		 * guiyu 0.9 真实签名（javap 校验过 {@code DomainPalette$Entry}）：
+		 * 第 10 个参数 {@code mode} 对应 shader 的 {@code U_FogMode}（0 = 普通域膜，1 = 白雾，2 = 鬼烟）。
+		 * 旧 9 参构造在真实 jar 里同样存在（转发 mode=0）。
+		 */
+		public Entry(float[] tint, float[] skyTop, float[] skyBottom,
+					 float[] edge, float[] wall, float[] scan, float[] scanBoost,
+					 float[] bloom, float[] flame, float mode) {
+		}
 	}
 }

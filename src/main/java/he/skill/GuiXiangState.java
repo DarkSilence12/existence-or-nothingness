@@ -10,20 +10,25 @@ import com.xie.smfs.manager.MainGhostManager;
 import com.xie.smfs.util.GhostUtils;
 import he.ExistenceOrNothingness;
 import he.api.GuiXiangApi;
-import he.compat.GuiyuDomainCompat;
 import he.network.ModNetworking;
 import he.player.GuiXiangCarrier;
+import he.skill.memory.MemoryAccess;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NbtCompound;
+import net.minecraft.nbt.NbtElement;
+import net.minecraft.nbt.NbtList;
+import net.minecraft.nbt.NbtString;
 import net.minecraft.registry.Registries;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -287,41 +292,79 @@ public final class GuiXiangState {
 	 * @return 是否成功
 	 */
 	public static boolean begin(ServerPlayerEntity player, String type) {
+		return beginInternal(player, type, false);
+	}
+
+	/**
+	 * 存在异类从「鬼相·化相」面板名册点选化相。
+	 *
+	 * <p>服务端权威校验：必须存在异类、必须主鬼为鬼相、类型必须在名册内；
+	 * 之后仍走 {@link #beginInternal} 的既有合法性校验，并跳过复活 3 秒锁。
+	 */
+	public static boolean beginFromRoster(ServerPlayerEntity player, String type) {
+		if (player == null || type == null || type.isEmpty()) {
+			return false;
+		}
+		if (!MemoryAccess.isExistenceAnomaly(player)) {
+			ExistenceOrNothingness.LOGGER.info("[{}] 拒绝鬼相名册选择（non_anomaly）：{}",
+					ExistenceOrNothingness.MOD_ID, player.getName().getString());
+			player.sendMessage(msg("anomaly_required"), false);
+			return false;
+		}
+		if (!roster(player).contains(type)) {
+			ExistenceOrNothingness.LOGGER.info("[{}] 拒绝鬼相名册选择（not_in_roster）：{} -> {}",
+					ExistenceOrNothingness.MOD_ID, player.getName().getString(), type);
+			player.sendMessage(msg("not_in_roster"), false);
+			return false;
+		}
+		return beginInternal(player, type, true);
+	}
+
+	private static boolean beginInternal(ServerPlayerEntity player, String type, boolean fromRoster) {
 		if (player == null || type == null || type.isEmpty()) {
 			return false;
 		}
 		if (isActive(player)) {
+			rejectRoster(player, fromRoster, "already_active");
 			player.sendMessage(msg("already_active"), false);
 			return false;
 		}
 		if (!isMainGuiXiang(player)) {
+			rejectRoster(player, fromRoster, "not_main");
 			player.sendMessage(msg("not_main"), false);
 			return false;
 		}
 		if (ExistenceOrNothingness.GUIXIANG_GHOST.equals(type)
 				|| ExistenceOrNothingness.GODHEAD_GHOST.equals(type)) {
+			rejectRoster(player, fromRoster, "cannot_self");
 			player.sendMessage(msg("cannot_self"), false);
 			return false;
 		}
 		if (isForbiddenMimic(type)) {
+			rejectRoster(player, fromRoster, "forbidden");
 			player.sendMessage(msg("cannot_mimic_blood"), false);
 			return false;
 		}
 		BaseGhostEyeItem item = itemFor(type);
 		if (item == null) {
+			rejectRoster(player, fromRoster, "no_item");
 			player.sendMessage(msg("no_item"), false);
 			return false;
 		}
 		if (hasTamed(player, type)) {
+			rejectRoster(player, fromRoster, "already_tamed");
 			player.sendMessage(msg("already_tamed"), false);
 			return false;
 		}
 		int level = guiXiangLevel(player);
 		if (level <= 0) {
+			rejectRoster(player, fromRoster, "no_ghost");
 			player.sendMessage(msg("no_ghost"), false);
 			return false;
 		}
-		if (isRespawnLocked(player)) {
+		// 存在异类取消化相 CD：复活 3 秒锁一并跳过；非异类保持原逻辑。
+		if (!MemoryAccess.isExistenceAnomaly(player) && isRespawnLocked(player)) {
+			rejectRoster(player, fromRoster, "respawn_locked");
 			player.sendMessage(msg("respawn"), false);
 			return false;
 		}
@@ -350,6 +393,8 @@ public final class GuiXiangState {
 		GuiXiangDomain.closeRed(player);
 		GuiXiangDomain.closeCopied(player);
 		ACTIVE.put(player.getUuid(), active);
+		// 成功化相即入名册（去重保序）；非异类历史化相也会记录，成为异类后直接可见。
+		recordRoster(player, type);
 		GuiXiangServerWindow.armPersistent(player);
 		writeCarrier(player, active);
 		GuiXiangCombat.reset(player);
@@ -675,6 +720,24 @@ public final class GuiXiangState {
 		sync(player);
 	}
 
+	/** 复活 / 克隆时把旧玩家的化相名册合并到新玩家对象，避免死亡后名册丢失。 */
+	public static void copyRoster(PlayerEntity oldPlayer, PlayerEntity newPlayer) {
+		if (oldPlayer == null || newPlayer == null || oldPlayer == newPlayer) {
+			return;
+		}
+		List<String> oldRoster = roster(oldPlayer);
+		if (oldRoster.isEmpty()) {
+			return;
+		}
+		List<String> merged = new ArrayList<>(roster(newPlayer));
+		for (String type : oldRoster) {
+			if (!merged.contains(type)) {
+				merged.add(type);
+			}
+		}
+		setRoster(newPlayer, merged);
+	}
+
 	private static boolean isRespawnLocked(ServerPlayerEntity player) {
 		Long until = RESPAWN_LOCK_UNTIL.get(player.getUuid());
 		if (until == null) {
@@ -697,9 +760,11 @@ public final class GuiXiangState {
 		}
 		Active active = active(player);
 		boolean main = isMainGuiXiang(player);
+		boolean existenceAnomaly = MemoryAccess.isExistenceAnomaly(player);
 		String type = active == null ? "" : active.type;
 		int level = active == null ? 0 : active.level;
-		int remaining = active == null ? 0 : remainingTicks(player);
+		// 存在异类取消化相 CD：同步给客户端 HUD 的剩余时间直接为 0。
+		int remaining = active == null ? 0 : (existenceAnomaly ? 0 : remainingTicks(player));
 		boolean unmasked = active != null && active.unmasked;
 		int redLevel = GuiXiangDomain.isRedActive(player) ? GuiXiangDomain.redLevel(player) : 0;
 		// 只有「正在化相 / 主鬼是鬼相」的人才需要看到流程 / 战斗提示；
@@ -712,7 +777,7 @@ public final class GuiXiangState {
 			}
 		}
 		ModNetworking.sendGuiXiang(player, active != null, type, level, remaining,
-				unmasked, redLevel, hint, revival(player), main);
+				unmasked, redLevel, hint, revival(player), main, existenceAnomaly);
 	}
 
 	// ------------------------------------------------------------------
@@ -811,6 +876,65 @@ public final class GuiXiangState {
 
 	private static Text msg(String key) {
 		return Text.translatable("msg." + ExistenceOrNothingness.MOD_ID + ".guixiang." + key);
+	}
+
+	private static void rejectRoster(ServerPlayerEntity player, boolean fromRoster, String reason) {
+		if (!fromRoster) {
+			return;
+		}
+		ExistenceOrNothingness.LOGGER.info("[{}] 拒绝鬼相名册选择（{}）：{}",
+				ExistenceOrNothingness.MOD_ID, reason, player.getName().getString());
+	}
+
+	// ------------------------------------------------------------------
+	// 化相名册（独立于 eon_guixiang 的持久 NBT）
+	// ------------------------------------------------------------------
+
+	/** 该玩家所有化相过的厉鬼类型，去重保序。 */
+	public static List<String> roster(PlayerEntity player) {
+		List<String> out = new ArrayList<>();
+		GuiXiangCarrier carrier = carrier(player);
+		if (carrier == null) {
+			return out;
+		}
+		NbtCompound data = carrier.eon$getGuiXiangRoster();
+		NbtList types = data.getList("types", NbtElement.STRING_TYPE);
+		for (int i = 0; i < types.size(); i++) {
+			String type = types.getString(i);
+			if (type != null && !type.isEmpty() && !out.contains(type)) {
+				out.add(type);
+			}
+		}
+		return out;
+	}
+
+	/** 成功化相时把类型记入名册并写回玩家 NBT；已存在则不重复、保持原顺序。 */
+	public static void recordRoster(PlayerEntity player, String type) {
+		if (type == null || type.isEmpty()) {
+			return;
+		}
+		List<String> current = roster(player);
+		if (current.contains(type)) {
+			return;
+		}
+		current.add(type);
+		setRoster(player, current);
+	}
+
+	private static void setRoster(PlayerEntity player, List<String> types) {
+		GuiXiangCarrier carrier = carrier(player);
+		if (carrier == null) {
+			return;
+		}
+		NbtCompound data = new NbtCompound();
+		NbtList list = new NbtList();
+		for (String type : types) {
+			if (type != null && !type.isEmpty()) {
+				list.add(NbtString.of(type));
+			}
+		}
+		data.put("types", list);
+		carrier.eon$setGuiXiangRoster(data);
 	}
 
 	// ------------------------------------------------------------------

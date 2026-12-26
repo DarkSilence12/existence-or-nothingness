@@ -184,46 +184,6 @@ public final class BellActions {
 		ring(player, 1.1f);
 	}
 
-	/**
-	 * 轮盘直选念头：序号就是 {@link BellMode} 的 ordinal。
-	 *
-	 * <p>校验和 {@link #cycleMode} 一致：正在办仪式、铃不在主手、没绑定都拒绝；
-	 * 「第五声」仍然只有异类能选。
-	 */
-	public static void setMode(ServerPlayerEntity player, int ordinal) {
-		BellMode[] values = BellMode.values();
-		if (player == null || ordinal < 0 || ordinal >= values.length) {
-			return;
-		}
-		if (he.ritual.AnomalyRitual.isBusy(player)) {
-			player.sendMessage(Text.translatable(
-					"msg.existence_or_nothingness.ritual.busy"), true);
-			return;
-		}
-		ItemStack stack = heldBell(player);
-		if (stack.isEmpty()) {
-			player.sendMessage(Text.translatable(
-					"msg.existence_or_nothingness.bell.hold_in_main_hand"), true);
-			return;
-		}
-		if (!ensureBound(player, stack)) {
-			return;
-		}
-		BellMode mode = values[ordinal];
-		if (mode == BellMode.FIFTH && !he.ritual.AnomalyEffects.isAnomaly(player)) {
-			player.sendMessage(Text.translatable(
-					"msg.existence_or_nothingness.bell.fifth_only"), true);
-			return;
-		}
-		if (BellMode.get(stack) == mode) {
-			return;
-		}
-		BellMode.set(stack, mode);
-		player.sendMessage(Text.translatable(
-				"msg.existence_or_nothingness.bell.mode_switched", mode.displayName()), true);
-		ring(player, 1.1f);
-	}
-
 	public static void recordPeak(ServerPlayerEntity player) {
 		BellBody.recordPeak(player);
 	}

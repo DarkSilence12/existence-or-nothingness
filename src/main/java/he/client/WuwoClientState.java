@@ -62,14 +62,6 @@ public final class WuwoClientState {
 		ROLLS.clear();
 	}
 
-	public static int percent() {
-		return percent;
-	}
-
-	public static boolean isBursting() {
-		return bursting;
-	}
-
 	public static boolean isUnstable() {
 		return unstableUntil > System.currentTimeMillis();
 	}

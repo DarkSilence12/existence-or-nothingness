@@ -97,17 +97,17 @@ public final class MemoryLineUi extends Screen {
 	/** timeOfDay=6000 对应现实 06:00（清晨），加 6000 后取模即把零点对齐到午夜。 */
 	private static final long DAY_START_OFFSET = 6000L;
 
-	// ---------------- 配色（与 GodUi 同一套暗金风格，这里只用原版 DrawContext，不依赖 GodUi） ----------------
-	private static final int COLOR_PANEL_BG = 0xF00C0C10;
-	private static final int COLOR_PANEL_EDGE = 0xFF2A2A31;
-	private static final int COLOR_LIST_BG = 0xFF0E0E13;
-	private static final int COLOR_ROW_BG = 0xFF15151B;
-	private static final int COLOR_ROW_HOVER = 0xFF23201A;
-	private static final int COLOR_GOLD = 0xFFEECD8D;
-	private static final int COLOR_TEXT = 0xFFEFE9DC;
-	private static final int COLOR_TEXT2 = 0xFF9A9588;
-	private static final int COLOR_MUTED = 0xFF6E6A60;
-	private static final int COLOR_RED = 0xFFC45C4A;
+	// ---------------- 配色（1.20.56 起改用 MemoryMistTheme 幽紫黑雾·记忆胶片主题） ----------------
+	private static final int COLOR_PANEL_BG = MemoryMistTheme.PANEL_BG;
+	private static final int COLOR_PANEL_EDGE = MemoryMistTheme.PANEL_EDGE;
+	private static final int COLOR_LIST_BG = 0xFF0D0C17;
+	private static final int COLOR_ROW_BG = MemoryMistTheme.CARD;
+	private static final int COLOR_ROW_HOVER = MemoryMistTheme.CARD_HI;
+	private static final int COLOR_GOLD = MemoryMistTheme.GOLD_HI;
+	private static final int COLOR_TEXT = MemoryMistTheme.TEXT;
+	private static final int COLOR_TEXT2 = MemoryMistTheme.TEXT2;
+	private static final int COLOR_MUTED = MemoryMistTheme.MUTED;
+	private static final int COLOR_RED = MemoryMistTheme.RED;
 	private static final int COLOR_DIM = 0x99000000;
 
 	private final List<Entry> entries;
@@ -272,9 +272,11 @@ public final class MemoryLineUi extends Screen {
 	}
 
 	private void drawPanel(DrawContext context) {
-		context.fill(panelX, panelY, panelX + panelW, panelY + panelH, COLOR_PANEL_BG);
-		drawBorder(context, panelX, panelY, panelX + panelW, panelY + panelH, COLOR_PANEL_EDGE);
+		// 鬼母记忆主题：幽紫黑雾 + 胶片齿孔 + 紫青微光边
+		MemoryMistTheme.drawBackdrop(context, panelX, panelY, panelW, panelH);
 		context.drawTextWithShadow(textRenderer, "记忆线", panelX + PANEL_PADDING, panelY + 10, COLOR_GOLD);
+		MemoryMistTheme.drawFilmEmblem(context,
+				panelX + PANEL_PADDING + textRenderer.getWidth("记忆线") + 14, panelY + 14);
 		String subtitle = pending ? "死亡已被取消：选择一条记忆线复活，或放弃复活" : "选择一条记忆线复活";
 		context.drawTextWithShadow(textRenderer, subtitle, panelX + PANEL_PADDING, panelY + 25, COLOR_TEXT2);
 		context.fill(listX, listY, listX + listW, listY + listH, COLOR_LIST_BG);
@@ -294,7 +296,7 @@ public final class MemoryLineUi extends Screen {
 		int modalW = Math.min(MODAL_WIDTH, panelW - PANEL_PADDING * 2);
 		int modalX = panelX + (panelW - modalW) / 2;
 		int modalY = panelY + (panelH - MODAL_HEIGHT) / 2;
-		context.fill(modalX, modalY, modalX + modalW, modalY + MODAL_HEIGHT, COLOR_PANEL_BG);
+		MemoryMistTheme.drawBackdrop(context, modalX, modalY, modalW, MODAL_HEIGHT);
 		drawBorder(context, modalX, modalY, modalX + modalW, modalY + MODAL_HEIGHT,
 				confirmAbandon ? COLOR_RED : COLOR_GOLD);
 
@@ -327,11 +329,15 @@ public final class MemoryLineUi extends Screen {
 
 	/** 画一条记忆线行：第一行时间/宿主/维度，第二行坐标/生命/饥饿/等级。 */
 	private void drawRow(DrawContext context, Entry entry, int x, int y, int w, boolean hover) {
-		context.fill(x, y, x + w, y + ROW_HEIGHT, hover ? COLOR_ROW_HOVER : COLOR_ROW_BG);
-		int edge = hover ? COLOR_GOLD : COLOR_PANEL_EDGE;
+		// 记忆胶片条目卡：左侧紫青胶片条 + 齿孔
+		context.fill(x + 1, y + 1, x + w - 1, y + ROW_HEIGHT - 1, hover ? COLOR_ROW_HOVER : COLOR_ROW_BG);
+		context.fill(x, y, x + 2, y + ROW_HEIGHT, hover ? MemoryMistTheme.CYAN : MemoryMistTheme.GOLD_DIM);
+		for (int py = y + 3; py < y + ROW_HEIGHT - 3; py += 6) {
+			context.fill(x + 3, py, x + 5, py + 2, 0xAA06060C);
+		}
+		int edge = hover ? MemoryMistTheme.CYAN : COLOR_PANEL_EDGE;
 		context.fill(x, y, x + w, y + 1, edge);
 		context.fill(x, y + ROW_HEIGHT - 1, x + w, y + ROW_HEIGHT, edge);
-		context.fill(x, y, x + 1, y + ROW_HEIGHT, edge);
 		context.fill(x + w - 1, y, x + w, y + ROW_HEIGHT, edge);
 
 		String line1 = rowClock(entry) + " · " + hostName(entry) + " [" + typeTag(entry.hostType())

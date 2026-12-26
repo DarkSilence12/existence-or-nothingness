@@ -93,10 +93,6 @@ public final class PanelPlacement {
 		anchored = false;
 	}
 
-	public static boolean isAnchored() {
-		return anchored;
-	}
-
 	// ------------------------------------------------------------------
 	// 拖动移动 / 转向
 	// ------------------------------------------------------------------

@@ -10,8 +10,6 @@ import java.awt.image.DataBufferInt;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
-import java.util.List;
 
 /**
  * 纯 JDK 的帧编解码工具（不依赖任何 Minecraft / LWJGL 类），
@@ -90,20 +88,6 @@ public final class JpegFrames {
 			return 0;
 		}
 		return (jpegLength + maxChunk - 1) / maxChunk;
-	}
-
-	/** 按 maxChunk 把字节数组切成若干片（最后一片可能更短）。 */
-	public static List<byte[]> chunk(byte[] data, int maxChunk) {
-		List<byte[]> chunks = new ArrayList<>();
-		int count = chunkCount(data.length, maxChunk);
-		for (int i = 0; i < count; i++) {
-			int from = i * maxChunk;
-			int len = Math.min(maxChunk, data.length - from);
-			byte[] part = new byte[len];
-			System.arraycopy(data, from, part, 0, len);
-			chunks.add(part);
-		}
-		return chunks;
 	}
 
 	/** 解码 JPEG 为 BufferedImage（观看端后台线程调用）。 */

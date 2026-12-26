@@ -2769,21 +2769,6 @@ public final class CausalLedger {
 	}
 
 	/**
-	 * 合成单据回扣专用：只在目标<b>主背包</b>（{@code player.getInventory()}）内按种类扣，
-	 * 跳过记忆复制品；不扫末影箱、光标、ContainerBook 摸过的容器。
-	 *
-	 * <p>这是 T11 合成链的证据型回扣（有 Craft 单据），不是 F07 禁止的无证据跨位置兜底；
-	 * 若 B 组后续把合成结算改成按记录槽位调用 {@link #removeSlotFromTarget}，可移除本助手。
-	 */
-	private static int removeCraftFromInventory(ServerPlayerEntity target, ItemStack template, int amount) {
-		int got = takeCraftFromInventory(target, template, amount);
-		if (got > 0) {
-			syncInventory(target);
-		}
-		return got;
-	}
-
-	/**
 	 * 合成单据回扣专用的纯扣减（不立即同步客户端）；递归路径在一个单据里会调用多次，
 	 * 由 {@link #removeCraftAmount} 末尾统一同步，避免每层都刷一次背包。
 	 */

@@ -559,16 +559,6 @@ public final class MemorySegment {
 	}
 
 	/**
-	 * F05 拾取事件（旧四参签名，未记录背包槽）：委托五参版，slot 传 -1。
-	 *
-	 * <p>1.19.65 起三参/四参旧调用同样会补 {@code addOwner(who)}，
-	 * 保证“别人丢、目标捡”的地面物归属拾取者。
-	 */
-	public StoredObject recordPickup(String causalId, UUID who, int t, int count) {
-		return recordPickup(causalId, who, t, count, -1);
-	}
-
-	/**
 	 * F05 拾取事件：把某件东西被谁、在哪个段内 tick、拿走多少、落到哪个背包槽记到段对象上。
 	 *
 	 * <p>只在拾取事件点由 PickupMixin 调用，不做每 tick 全容器扫描。

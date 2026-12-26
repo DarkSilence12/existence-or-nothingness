@@ -101,12 +101,6 @@ public final class WuxingVanish {
 		return entity != null && ACTIVE.containsKey(entity.getUuid());
 	}
 
-	/** 本次隐形还剩多少 tick（只用于提示 / 调试）。 */
-	public static int remaining(Entity entity) {
-		State state = entity == null ? null : ACTIVE.get(entity.getUuid());
-		return state == null ? 0 : state.ticks;
-	}
-
 	/** 每 tick 推进（只在有记录时才有开销）。 */
 	public static void tick(ServerWorld world) {
 		if (ACTIVE.isEmpty()) {

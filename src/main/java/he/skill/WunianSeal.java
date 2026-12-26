@@ -4,8 +4,11 @@ import com.xie.smfs.entity.GhostEntity;
 import he.compat.SmfsCompat;
 import he.ExistenceOrNothingness;
 import he.registry.ModEffects;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.effect.StatusEffectInstance;
+import net.minecraft.entity.mob.MobEntity;
+import net.minecraft.server.world.ServerWorld;
 
 /**
  * 「念头被压住」的统一判定 / 施加出口。
@@ -20,6 +23,14 @@ import net.minecraft.entity.effect.StatusEffectInstance;
  *   <li><b>玩家 / 普通生物</b>：只挂 3 秒本体沉寂（玩家会被定身 / 失明，
  *       时间太长会过头），剩下的时间由本模组标记继续压住行为。</li>
  * </ul>
+ *
+ * <h2>1.20.71：断念 / 沉寂真的删掉生物 AI</h2>
+ * 以前只拦「重新锁定目标」，移动 / 近战 / 游荡 AI 还在跑。现在对挂着标记的
+ * {@link MobEntity} 直接 {@code setAiDisabled(true)}（原版 NoAI：目标选择、寻路、
+ * 近战、躲闪、游荡全停），并每 tick 清目标、停寻路、把移动输入清零、封掉
+ * {@code tryAttack}。解封 / 到期 / 死亡 / 实体移除时还原成「AI 开启」——只还原
+ * <b>我们自己停掉</b>的那些（原本就是 NoAI 的生物不碰）；写存档时把临时 NoAI
+ * 从 NBT 里摘掉，不留「永久 NoAI」残留，读档后由 {@link #tickWorld} 重新接管。
  *
  * @author 长河
  * @license MIT
@@ -80,6 +91,98 @@ public final class WunianSeal {
 			ExistenceOrNothingness.LOGGER.warn("[{}] 对目标施加本体沉寂失败",
 					ExistenceOrNothingness.MOD_ID, t);
 		}
+
+		// 1.20.71：生物直接停 AI（不等下一 tick）
+		if (entity instanceof MobEntity mob) {
+			freezeAi(mob, severed ? "断念" : "沉寂", duration);
+		}
+	}
+
+	/**
+	 * 服务端世界每 tick 末调用（{@code END_WORLD_TICK}）：
+	 * 把刚被挂上标记 / 读档后新加载的生物停掉 AI，把解封 / 死亡 / 移除的还原。
+	 */
+	public static void tickWorld(ServerWorld world) {
+		if (world == null || world.isClient) {
+			return;
+		}
+		for (Entity e : world.iterateEntities()) {
+			if (!(e instanceof MobEntity mob) || !(mob instanceof SealedAiAccess access)) {
+				continue;
+			}
+			boolean sealed = isSealed(mob);
+			boolean ours = access.eon$aiDisabledBySeal();
+			if (sealed && mob.isAlive() && !mob.isRemoved()) {
+				if (!ours) {
+					if (mob.isAiDisabled()) {
+						// 原本就是 NoAI（玩家指令 / 刷怪蛋设的）：不是我们停的，也不该由我们恢复
+						continue;
+					}
+					mob.setAiDisabled(true);
+					access.eon$setAiDisabledBySeal(true);
+					ExistenceOrNothingness.LOGGER.info(
+							"[{}] WUNIAN-AI 接管停 AI：{}（{}）→ setAiDisabled(true)",
+							ExistenceOrNothingness.MOD_ID, mob.getName().getString(),
+							mob.getType().getTranslationKey());
+				}
+				holdStill(mob);
+			} else if (ours) {
+				restoreAi(mob, access, sealed ? "死亡/移除" : "到期/解封");
+			}
+		}
+	}
+
+	/** 立即停 AI（施加那一 tick 就生效）。 */
+	private static void freezeAi(MobEntity mob, String kind, int duration) {
+		if (!(mob instanceof SealedAiAccess access)) {
+			return;
+		}
+		if (mob.isAiDisabled()) {
+			ExistenceOrNothingness.LOGGER.info(
+					"[{}] WUNIAN-AI {}命中：{}（{}）原本已 NoAI，不改；时长={}t",
+					ExistenceOrNothingness.MOD_ID, kind, mob.getName().getString(),
+					mob.getType().getTranslationKey(), duration);
+		} else {
+			mob.setAiDisabled(true);
+			access.eon$setAiDisabledBySeal(true);
+			ExistenceOrNothingness.LOGGER.info(
+					"[{}] WUNIAN-AI {}命中：{}（{}）→ setAiDisabled(true)，时长={}t，清目标/停寻路/零输入",
+					ExistenceOrNothingness.MOD_ID, kind, mob.getName().getString(),
+					mob.getType().getTranslationKey(), duration);
+		}
+		holdStill(mob);
+	}
+
+	/** 压住当前动作：清目标、停寻路、零移动输入（每 tick 调用，防止残余惯性 / 惯性路径）。 */
+	private static void holdStill(MobEntity mob) {
+		if (mob.getTarget() != null) {
+			mob.setTarget(null);
+		}
+		try {
+			mob.getNavigation().stop();
+		} catch (Throwable ignored) {
+			// 没有导航的生物（非 PathAwareEntity）忽略
+		}
+		mob.setForwardSpeed(0f);
+		mob.setSidewaysSpeed(0f);
+		mob.setJumping(false);
+		mob.setAttacking(false);
+		// 水平速度清零：不滑步（纵向保留，正常落地）
+		var v = mob.getVelocity();
+		if (v.x != 0.0 || v.z != 0.0) {
+			mob.setVelocity(0.0, v.y, 0.0);
+		}
+	}
+
+	private static void restoreAi(MobEntity mob, SealedAiAccess access, String reason) {
+		access.eon$setAiDisabledBySeal(false);
+		if (mob.isAiDisabled()) {
+			mob.setAiDisabled(false);
+		}
+		ExistenceOrNothingness.LOGGER.info(
+				"[{}] WUNIAN-AI 恢复 AI（{}）：{}（{}）→ setAiDisabled(false)",
+				ExistenceOrNothingness.MOD_ID, reason, mob.getName().getString(),
+				mob.getType().getTranslationKey());
 	}
 
 	/** 被封印时尝试攻击 / 用技能，给一句即时反馈（只对服务端玩家说话）。 */

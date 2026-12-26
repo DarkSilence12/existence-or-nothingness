@@ -11,6 +11,7 @@ import he.registry.ModEffects;
 import net.minecraft.block.BeaconBlock;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.effect.StatusEffect;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -21,7 +22,10 @@ import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 /**
  * 神域的服务端：算中心、发同步、挂五无、压鬼、收别人的域，并把随身域注册成真鬼域。
@@ -55,6 +59,14 @@ public final class DomainServer {
 	private static final int SYNC_INTERVAL = 5;
 	/** 钉住域的上限，和面板一致。 */
 	public static final int MAX_PINNED = 12;
+
+	/** centers() 单 tick 缓存：按服务器实例 + tick 区分，跨 tick 自然重建，不跨服残留。 */
+	private static MinecraftServer cachedServer;
+	private static long cachedTick = Long.MIN_VALUE;
+	private static List<DomainCenter> cachedCenters = List.of();
+
+	/** 维度名 → ServerWorld 索引，按服务器实例弱引用持有，避免跨服残留。 */
+	private static final Map<MinecraftServer, Map<String, ServerWorld>> WORLD_INDEX = new WeakHashMap<>();
 
 	/** 非神阶段：锚对账降频（那次对账要遍历所有世界的实体表，而"不是神"是长期状态）。 */
 	private static final int NON_GOD_ANCHOR_INTERVAL = 10;
@@ -234,8 +246,9 @@ public final class DomainServer {
 		if (!realDomain) {
 			realDomain = true;
 			ExistenceOrNothingness.LOGGER.info(
-					"[{}] 神域已注册为真正的鬼域：黑域第 {} 层，半径 {}",
-					ExistenceOrNothingness.MOD_ID, GuiyuDomainCompat.LEVEL_GOD, radius);
+					"[{}] 神域已注册为真正的鬼域：黑域第 {} 层，半径 {} | guiyu 等级核对 {}",
+					ExistenceOrNothingness.MOD_ID, GuiyuDomainCompat.LEVEL_GOD, radius,
+					GuiyuDomainCompat.auditLine(god));
 		}
 	}
 
@@ -347,17 +360,50 @@ public final class DomainServer {
 	}
 
 	/**
-	 * 退位 / 换存档：把残留的神域效果清掉。
-	 *
-	 * <p>判据是「第 8 层黑域 + 身上没有无闻/无视鬼」：正常玩家的附属鬼域
-	 * 只有 2 / 4 层，而且一定驾驭了无闻或无视；两者都不满足的只有神域残留。
+	 * 能合法挂上 {@code BLACK_GHOST_DOMAIN}（本体黑域）的鬼：smfs {@code GhostDomainManager}
+	 * 里 {@code addStatusEffect(BLACK_GHOST_DOMAIN)} 的五只（鬼差 / 方块鬼 / 食鬼 / 巧门鬼 / 村民鬼）。
 	 */
+	private static final List<String> BLACK_DOMAIN_GHOSTS = List.of(
+			"ghost_officer", "block_ghost", "food_ghost", "qiaomen_ghost", "villager_ghost");
+
+	/**
+	 * 玩家自己有没有「能合法产生黑域」的鬼（或正化相成这样的鬼）。
+	 *
+	 * <p>1.20.76：鬼相化相成任意黑域鬼（鬼差、方块鬼、食鬼、巧门鬼、村民鬼）按 K 开域时，本体
+	 * {@code enableXxxGhostDomain} 挂的同样是 {@code BLACK_GHOST_DOMAIN}，放大器 = 等级 - 1；
+	 * 化相等级 10 → 放大器 9，与神域第 8 层（放大器 7）一样满足 {@link #isGodDomainEffect}
+	 * 的判据，结果会被 {@link #purgeRealDomain} 当成「残留神域」每 tick 清掉
+	 * （日志「已清理 xx 身上残留的神域」）—— 化相后按 K 永远开不出目标鬼的鬼域。
+	 * 所以清残域之前先排除「玩家自己有黑域来源」：化相目标是黑域鬼，或真实驾驭着其中任意一只
+	 * （真实驾驭 8 级以上同样会被 {@link #isGodDomainEffect} 命中，一并豁免）。
+	 */
+	private static boolean hasOwnBlackDomainSource(ServerPlayerEntity player) {
+		if (player == null) {
+			return false;
+		}
+		try {
+			String xiangType = he.skill.GuiXiangState.activeType(player);
+			if (xiangType != null && BLACK_DOMAIN_GHOSTS.contains(xiangType)) {
+				return true;
+			}
+			for (String type : BLACK_DOMAIN_GHOSTS) {
+				if (he.skill.GuiXiangState.hasTamed(player, type)) {
+					return true;
+				}
+			}
+			return false;
+		} catch (Throwable ignored) {
+			return false;
+		}
+	}
+
 	private static void purgeRealDomain(MinecraftServer server) {
 		if (server == null) {
 			return;
 		}
 		for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
-			if (isGodDomainEffect(player) && GuiyuDomainCompat.addonLevel(player) == 0) {
+			if (isGodDomainEffect(player) && GuiyuDomainCompat.addonLevel(player) == 0
+					&& !hasOwnBlackDomainSource(player)) {
 				clearRealDomain(player);
 				ExistenceOrNothingness.LOGGER.info("[{}] 已清理 {} 身上残留的神域",
 						ExistenceOrNothingness.MOD_ID, player.getName().getString());
@@ -381,9 +427,15 @@ public final class DomainServer {
 	 * <p>注意：<b>强度为 0 时也返回几何</b>，客户端要靠它把残余的域收干净。
 	 */
 	public static List<DomainCenter> centers(MinecraftServer server) {
+		if (server != null && server == cachedServer && server.getTicks() == cachedTick) {
+			return cachedCenters;
+		}
 		List<DomainCenter> list = new ArrayList<>();
 		if (server == null || GodStore.stage() != GodStore.STAGE_GOD || GodRoute.isEnding()) {
-			return list;
+			cachedServer = null;
+			cachedTick = Long.MIN_VALUE;
+			cachedCenters = List.of();
+			return cachedCenters;
 		}
 		int radius = DomainState.radius();
 		ServerPlayerEntity god = GodRoute.godPlayer(server);
@@ -413,7 +465,10 @@ public final class DomainServer {
 					GodStore.pinnedRadius(key, DomainState.beaconRadius()), true));
 			pinned++;
 		}
-		return list;
+		cachedServer = server;
+		cachedTick = server.getTicks();
+		cachedCenters = List.copyOf(list);
+		return cachedCenters;
 	}
 
 	/**
@@ -539,33 +594,52 @@ public final class DomainServer {
 		// 非神的鬼、玩家与其他生物的判定结果与 1.19.73 完全一致。
 		boolean godsGhost = (entity instanceof GhostEntity || entity instanceof GhostMasterEntity)
 				&& DomainSuppression.isGodsGhost(god, entity);
-		if (!godsGhost && GodStore.toggleOn(0)) {
+		if (!godsGhost && GodStore.toggleOn(0) && needsApply(living, ModEffects.WUSHI_BLINDNESS, 9)) {
 			living.addStatusEffect(new StatusEffectInstance(ModEffects.WUSHI_BLINDNESS, 60, 9,
 					false, false, false));
 		}
-		if (!godsGhost && GodStore.toggleOn(1)) {
+		if (!godsGhost && GodStore.toggleOn(1) && needsApply(living, ModEffects.WUWEN_DEAFNESS, 9)) {
 			living.addStatusEffect(new StatusEffectInstance(ModEffects.WUWEN_DEAFNESS, 60, 9,
 					false, false, false));
 		}
-		if (!godsGhost && GodStore.toggleOn(2)) {
+		if (!godsGhost && GodStore.toggleOn(2) && needsApply(living, ModEffects.WUNIAN_THOUGHT_SEVERED, 0)) {
 			living.addStatusEffect(new StatusEffectInstance(ModEffects.WUNIAN_THOUGHT_SEVERED, 60, 0,
 					false, false, false));
 		}
 		// 非白名单玩家：在神域里开不了鬼域、用不了鬼技能（我们自己的封印效果）
 		if (living instanceof ServerPlayerEntity player) {
-			if (!GodStore.playerAllowed(player.getUuid())) {
+			if (!GodStore.playerAllowed(player.getUuid())
+					&& needsApply(player, ModEffects.WUNIAN_THOUGHT_SEVERED, 0)) {
 				player.addStatusEffect(new StatusEffectInstance(ModEffects.WUNIAN_THOUGHT_SEVERED, 40, 0,
 						false, false, false));
 			}
 		}
 	}
 
-	private static ServerWorld worldOf(MinecraftServer server, String dim) {
-		for (ServerWorld world : server.getWorlds()) {
-			if (world.getRegistryKey().getValue().toString().equals(dim)) {
-				return world;
-			}
+	/**
+	 * 效果存在性短路：实体已有同类型效果，且等级 ≥ 目标级、剩余时长 > 20 tick，则本次不再新建
+	 * {@link StatusEffectInstance}，避免刷新间隔内重复分配；阈值保证效果不会在刷新前断档。
+	 */
+	private static boolean needsApply(LivingEntity living, StatusEffect effect, int targetAmplifier) {
+		StatusEffectInstance existing = living.getStatusEffect(effect);
+		if (existing == null) {
+			return true;
 		}
-		return null;
+		return existing.getAmplifier() < targetAmplifier || existing.getDuration() <= 20;
+	}
+
+	private static ServerWorld worldOf(MinecraftServer server, String dim) {
+		if (server == null) {
+			return null;
+		}
+		Map<String, ServerWorld> index = WORLD_INDEX.get(server);
+		if (index == null) {
+			index = new HashMap<>();
+			for (ServerWorld world : server.getWorlds()) {
+				index.put(world.getRegistryKey().getValue().toString(), world);
+			}
+			WORLD_INDEX.put(server, index);
+		}
+		return index.get(dim);
 	}
 }

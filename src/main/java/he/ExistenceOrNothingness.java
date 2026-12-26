@@ -3,7 +3,6 @@ package he;
 import com.xie.smfs.api.ConfigAPI;
 import com.xie.smfs.api.GhostAPI;
 import com.xie.smfs.api.GhostRendererAPI;
-import com.xie.smfs.api.PopupAPI;
 import com.xie.smfs.api.TameableItemAPI;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.loader.api.FabricLoader;
@@ -108,23 +107,7 @@ public final class ExistenceOrNothingness {
 
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
-	private static String cachedVersion;
-
 	private ExistenceOrNothingness() {
-	}
-
-	/** @return 本模组版本号（读不到时给 {@code dev}）。 */
-	public static String version() {
-		if (cachedVersion == null) {
-			try {
-				cachedVersion = FabricLoader.getInstance().getModContainer(MOD_ID)
-						.map(container -> container.getMetadata().getVersion().getFriendlyString())
-						.orElse("dev");
-			} catch (Throwable t) {
-				cachedVersion = "dev";
-			}
-		}
-		return cachedVersion;
 	}
 
 	// ------------------------------------------------------------------
@@ -153,13 +136,6 @@ public final class ExistenceOrNothingness {
 	 */
 	public static GhostRendererAPI renderer() {
 		return GhostRendererAPI.isRegistered() ? GhostRendererAPI.getInstance() : null;
-	}
-
-	/**
-	 * @return PopupAPI 实例。仅存在于客户端，服务端调用必定返回 {@code null}。
-	 */
-	public static PopupAPI popup() {
-		return isClient() && PopupAPI.isRegistered() ? PopupAPI.getInstance() : null;
 	}
 
 	/** @return 是否为客户端（物理端判断，与 {@code @Environment} 无关）。 */

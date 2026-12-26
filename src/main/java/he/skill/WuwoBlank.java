@@ -88,20 +88,6 @@ public final class WuwoBlank {
 		return ticks;
 	}
 
-	/** 目标身上是否还有意识空白。 */
-	public static boolean isBlank(PlayerEntity player) {
-		return player != null && player.hasStatusEffect(ModEffects.WUWO_BLANK);
-	}
-
-	/** 当前剩余 tick（调试 / 提示用）。 */
-	public static int remaining(LivingEntity target) {
-		if (target == null) {
-			return 0;
-		}
-		StatusEffectInstance instance = target.getStatusEffect(ModEffects.WUWO_BLANK);
-		return instance == null ? 0 : instance.getDuration();
-	}
-
 	/** 我的灵异强度：面板为空时用鬼的强度兜底。 */
 	public static double myStrength(PlayerEntity caster) {
 		try {

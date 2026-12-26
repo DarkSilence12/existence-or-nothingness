@@ -117,11 +117,6 @@ public final class WuwoAnomaly {
 				ExistenceOrNothingness.MOD_ID, player.getName().getString());
 	}
 
-	/** 五只鬼缺哪只补哪只，统一顶配。 */
-	public static int ensureFiveGhosts(ServerPlayerEntity player) {
-		return ensureFiveGhosts(player, true);
-	}
-
 	/**
 	 * 五只鬼缺哪只补哪只，统一顶配；{@code notify} 控制要不要报一句。
 	 *

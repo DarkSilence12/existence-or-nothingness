@@ -97,11 +97,6 @@ public final class MemoryShell {
 		this.centerChunkZ = originZ >> 4;
 	}
 
-	/** 进记忆前先铺脚下这一块，别让玩家掉下去。 */
-	public void buildCenter() {
-		buildChunk(centerChunkX, centerChunkZ);
-	}
-
 	/**
 	 * v20：传送前把整片出生区一次铺完。
 	 *

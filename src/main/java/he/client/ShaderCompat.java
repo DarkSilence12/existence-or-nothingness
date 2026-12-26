@@ -154,6 +154,16 @@ public final class ShaderCompat {
 		}
 	}
 
+	/**
+	 * 当前 Iris 是否正开着光影包（最近一次 tick 的探测结果）。
+	 *
+	 * <p>神域的自定义 core shader 管线在光影包接管下观感不可控，检测到 true 时
+	 * 渲染层会自动降级到「纯几何 + 原版 position_color」版本。
+	 */
+	public static boolean shaderPackActive() {
+		return IRIS_PRESENT && lastLogged;
+	}
+
 	/** 解析一次 Iris API（懒加载，只执行一次）。 */
 	private static void resolve() {
 		if (resolved) {

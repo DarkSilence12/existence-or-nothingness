@@ -87,18 +87,39 @@ public abstract class GhostOfficerQuotaMixin {
 		}
 	}
 
+	@Unique
+	private static boolean quotaResolved;
+	@Unique
+	private static java.lang.reflect.Method quotaSendMethod;
+
 	/**
 	 * 反射发名额包：不让本 Mixin 在类加载期硬依赖 26.11.7 才有的包名。
-	 * 旧版 smfs 没有这个包时静默跳过，HUD 不刷新但不会把游戏带崩。
+	 * 类 + 方法一次性解析并缓存；旧版 smfs 没有这个包时静默跳过，HUD 不刷新但不会把游戏带崩。
 	 */
 	@Unique
 	private static void eon$sendQuota(ServerPlayerEntity player, int remaining, int max) {
+		java.lang.reflect.Method method = resolveQuotaMethod();
+		if (method == null) {
+			return;
+		}
 		try {
-			Class.forName("com.xie.smfs.network.packets.skills.s2c.SyncGhostOfficerQuotaS2CPacket")
-					.getMethod("sendToPlayer", ServerPlayerEntity.class, int.class, int.class)
-					.invoke(null, player, remaining, max);
+			method.invoke(null, player, remaining, max);
 		} catch (Throwable ignored) {
 			// 包名/签名对不上：HUD 名额不刷新，不影响实际压制逻辑
 		}
+	}
+
+	@Unique
+	private static java.lang.reflect.Method resolveQuotaMethod() {
+		if (!quotaResolved) {
+			quotaResolved = true;
+			try {
+				Class<?> c = Class.forName("com.xie.smfs.network.packets.skills.s2c.SyncGhostOfficerQuotaS2CPacket");
+				quotaSendMethod = c.getMethod("sendToPlayer", ServerPlayerEntity.class, int.class, int.class);
+			} catch (Throwable ignored) {
+				quotaSendMethod = null;
+			}
+		}
+		return quotaSendMethod;
 	}
 }

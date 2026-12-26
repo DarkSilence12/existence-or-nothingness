@@ -118,13 +118,6 @@ public final class GuimuDeadlockState {
 		ghost.setVelocity(Vec3d.ZERO);
 	}
 
-	/** 调试用：解除一只鬼的死机（正常游戏不给入口）。 */
-	public static void release(UUID id) {
-		if (id != null && DEADLOCKED.remove(id)) {
-			save();
-		}
-	}
-
 	public static void clearAll() {
 		if (!DEADLOCKED.isEmpty()) {
 			DEADLOCKED.clear();

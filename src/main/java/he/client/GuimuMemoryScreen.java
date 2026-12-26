@@ -125,14 +125,14 @@ public class GuimuMemoryScreen extends Screen {
 
 		// ---------------- 左栏：基地状态与操作 ----------------
 		int topBtnY = y0 + 28;
-		addDrawableChild(new GodUi.GodButton(x0 + PAD, topBtnY, 104, 18,
+		addDrawableChild(new MemoryMistTheme.MemoryButton(x0 + PAD, topBtnY, 104, 18,
 				Text.literal(snapshot.insideOwn() ? "回到我的记忆中心" : "进入我的基地"), true,
 				b -> sendMemoryAction(GuimuMemoryUi.ACTION_ENTER_OWN)));
-		ButtonWidget leave = addDrawableChild(new GodUi.GodButton(x0 + PAD + 107, topBtnY, 92, 18,
+		ButtonWidget leave = addDrawableChild(new MemoryMistTheme.MemoryButton(x0 + PAD + 107, topBtnY, 92, 18,
 				Text.literal("离开记忆基地"), false,
 				b -> sendMemoryAction(GuimuMemoryUi.ACTION_LEAVE)));
 		leave.active = canLeaveHere();
-		addDrawableChild(new GodUi.GodButton(x0 + PAD + 202, topBtnY, 38, 18,
+		addDrawableChild(new MemoryMistTheme.MemoryButton(x0 + PAD + 202, topBtnY, 38, 18,
 				Text.literal("刷新"), false,
 				b -> sendMemoryAction(GuimuMemoryUi.ACTION_REFRESH)));
 
@@ -147,28 +147,28 @@ public class GuimuMemoryScreen extends Screen {
 			GuimuMemoryUi.OtherPlayer p = players.get(idx);
 			int rowY = listTop() + i * ROW_H;
 			if (p.pendingIncoming()) {
-				addDrawableChild(new GodUi.GodButton(bx, rowY, 32, 15, Text.literal("同意"), true,
+				addDrawableChild(new MemoryMistTheme.MemoryButton(bx, rowY, 32, 15, Text.literal("同意"), true,
 						b -> GuimuMemoryAccessClient.sendAction(
 								GuimuMemoryAccess.ACTION_ALLOW, p.name())));
-				addDrawableChild(new GodUi.GodButton(bx + 35, rowY, 32, 15, Text.literal("拒绝"), false,
+				addDrawableChild(new MemoryMistTheme.MemoryButton(bx + 35, rowY, 32, 15, Text.literal("拒绝"), false,
 						b -> GuimuMemoryAccessClient.sendAction(
 								GuimuMemoryAccess.ACTION_DENY, p.name())));
 			} else if (p.pendingOutgoing()) {
-				ButtonWidget wait = addDrawableChild(new GodUi.GodButton(bx, rowY, 58, 15,
+				ButtonWidget wait = addDrawableChild(new MemoryMistTheme.MemoryButton(bx, rowY, 58, 15,
 						Text.literal("已请求"), false, b -> { }));
 				wait.active = false;
 			} else if (p.allowed()) {
-				ButtonWidget enter = addDrawableChild(new GodUi.GodButton(bx, rowY, 58, 15,
+				ButtonWidget enter = addDrawableChild(new MemoryMistTheme.MemoryButton(bx, rowY, 58, 15,
 						Text.literal("进入"), true,
 						b -> GuimuMemoryAccessClient.sendAction(
 								GuimuMemoryAccess.ACTION_VISIT, p.name())));
 				enter.active = !snapshot.inOtherBase() && !snapshot.inProjection();
 			} else {
-				addDrawableChild(new GodUi.GodButton(bx, rowY, 58, 15, Text.literal("请求访问"), false,
+				addDrawableChild(new MemoryMistTheme.MemoryButton(bx, rowY, 58, 15, Text.literal("请求访问"), false,
 						b -> GuimuMemoryAccessClient.sendAction(
 								GuimuMemoryAccess.ACTION_REQUEST, p.name())));
 			}
-			ButtonWidget watch = addDrawableChild(new GodUi.GodButton(bx + 82, rowY, 38, 15,
+			ButtonWidget watch = addDrawableChild(new MemoryMistTheme.MemoryButton(bx + 82, rowY, 38, 15,
 					Text.literal("观看"), false,
 					b -> openWatchFor(p)));
 			watch.active = ClientWatchState.phase() == ClientWatchState.Phase.IDLE
@@ -178,10 +178,10 @@ public class GuimuMemoryScreen extends Screen {
 		// 翻页（只在玩家多于 5 个时出现）
 		int pagerY = listTop() + LIST_VISIBLE * ROW_H + 1;
 		if (players.size() > LIST_VISIBLE) {
-			ButtonWidget prev = addDrawableChild(new GodUi.GodButton(x0 + PAD, pagerY, 50, 14,
+			ButtonWidget prev = addDrawableChild(new MemoryMistTheme.MemoryButton(x0 + PAD, pagerY, 50, 14,
 					Text.literal("上一页"), false, b -> turnPage(-1)));
 			prev.active = page > 0;
-			ButtonWidget next = addDrawableChild(new GodUi.GodButton(x0 + PAD + 54, pagerY, 50, 14,
+			ButtonWidget next = addDrawableChild(new MemoryMistTheme.MemoryButton(x0 + PAD + 54, pagerY, 50, 14,
 					Text.literal("下一页"), false, b -> turnPage(1)));
 			next.active = page < pages - 1;
 		}
@@ -193,39 +193,57 @@ public class GuimuMemoryScreen extends Screen {
 		ClientWatchState.StreamInfo stream = ClientWatchState.stream();
 		ClientWatchState.Phase phase = ClientWatchState.phase();
 		if (consent != null) {
-			addDrawableChild(new GodUi.GodButton(rx, btnY, 84, 18, Text.literal("同意观看"), true,
+			addDrawableChild(new MemoryMistTheme.MemoryButton(rx, btnY, 84, 18, Text.literal("同意观看"), true,
 					b -> answerConsent(consent.requestId(), true)));
-			addDrawableChild(new GodUi.GodButton(rx + 88, btnY, 84, 18, Text.literal("拒绝观看"), false,
+			addDrawableChild(new MemoryMistTheme.MemoryButton(rx + 88, btnY, 84, 18, Text.literal("拒绝观看"), false,
 					b -> answerConsent(consent.requestId(), false)));
 		} else if (phase == ClientWatchState.Phase.STREAMING && stream != null) {
 			String stopLabel = stream.ownerRole() ? "停止直播" : "停止观看";
-			addDrawableChild(new GodUi.GodButton(rx, btnY, 78, 18, Text.literal(stopLabel), true,
+			addDrawableChild(new MemoryMistTheme.MemoryButton(rx, btnY, 78, 18, Text.literal(stopLabel), true,
 					b -> stopProjection(false)));
-			addDrawableChild(new GodUi.GodButton(rx + 82, btnY, 66, 18, Text.literal("状态详情"), false,
+			addDrawableChild(new MemoryMistTheme.MemoryButton(rx + 82, btnY, 66, 18, Text.literal("状态详情"), false,
 					b -> {
 						if (ClientWatchState.stream() != null) {
 							MinecraftClient.getInstance().setScreen(new WatchStatusScreen());
 						}
 					}));
 			if (!stream.ownerRole()) {
-				addDrawableChild(new GodUi.GodButton(rx + 152, btnY, 76, 18, Text.literal("关闭投影"), false,
+				addDrawableChild(new MemoryMistTheme.MemoryButton(rx + 152, btnY, 76, 18, Text.literal("关闭投影"), false,
 						b -> stopProjection(true)));
 			}
 		} else if (phase == ClientWatchState.Phase.REQUESTING
 				|| phase == ClientWatchState.Phase.CONSENT_PENDING) {
-			addDrawableChild(new GodUi.GodButton(rx, btnY, 96, 18, Text.literal("取消申请"), false,
+			addDrawableChild(new MemoryMistTheme.MemoryButton(rx, btnY, 96, 18, Text.literal("取消申请"), false,
 					b -> stopProjection(false)));
 		} else if (phase == ClientWatchState.Phase.STOPPING) {
-			ButtonWidget stopping = addDrawableChild(new GodUi.GodButton(rx, btnY, 96, 18,
+			ButtonWidget stopping = addDrawableChild(new MemoryMistTheme.MemoryButton(rx, btnY, 96, 18,
 					Text.literal("停止中…"), false, b -> { }));
 			stopping.active = false;
 		}
 
 		// 底部关闭
-		addDrawableChild(new GodUi.GodButton(x0 + panelW() - PAD - 64, y0 + panelH() - 20, 64, 16,
+		addDrawableChild(new MemoryMistTheme.MemoryButton(x0 + panelW() - PAD - 64, y0 + panelH() - 20, 64, 16,
 				Text.literal("关闭"), false, b -> close()));
 
+		// ---------------- 右栏：记忆入侵（1.20.68 新增，进入旧记忆时间线面板） ----------------
+		// 位置：右栏提示文字（y0+104 / y0+115）下方、底部「关闭」上方；宽度按右栏可用宽度自适应，
+		// 默认 542×240 逻辑屏（rightX=x0+270，右栏宽 272）下按钮 132×20 —— 不溢出、不压字。
+		addDrawableChild(new MemoryMistTheme.MemoryButton(rx, invasionBtnY(), invasionBtnW(), 20,
+				Text.literal("记忆入侵"), true,
+				b -> sendMemoryAction(GuimuMemoryUi.ACTION_OPEN_INVASION)));
+
 		lastWatchSig = watchSignature();
+	}
+
+	/** 右栏「记忆入侵」按钮的 y（相对面板顶 y0）。 */
+	private int invasionBtnY() {
+		return py() + 134;
+	}
+
+	/** 右栏「记忆入侵」按钮宽度：右栏可用宽度内自适应（最小 88，最大 132）。 */
+	private int invasionBtnW() {
+		int avail = px() + panelW() - PAD - rightX();
+		return Math.max(88, Math.min(132, avail));
 	}
 
 	private boolean canLeaveHere() {
@@ -291,10 +309,16 @@ public class GuimuMemoryScreen extends Screen {
 		int y0 = py();
 		int pw = panelW();
 		int ph = panelH();
-		context.fill(x0, y0, x0 + pw, y0 + ph, GodUi.PANEL_BG);
-		GodUi.border(context, x0, y0, x0 + pw, y0 + ph, GodUi.PANEL_EDGE);
+		// 鬼母记忆主题底纹：幽紫黑雾 + 胶片齿孔 + 紫青微光边
+		MemoryMistTheme.drawBackdrop(context, x0, y0, pw, ph);
 
-		GodUi.text(context, "鬼母 · 记忆基地与直播", x0 + PAD, y0 + 4, GodUi.GOLD_HI);
+		String titleText = "鬼母 · 记忆基地与直播";
+		MemoryMistTheme.text(context, titleText, x0 + PAD, y0 + 4, MemoryMistTheme.GOLD_HI);
+		// 标题右侧胶片盘徽记（避开标题文字）
+		int emblemX = x0 + PAD + textRenderer.getWidth(titleText) + 14;
+		if (emblemX < rightX() - 20) {
+			MemoryMistTheme.drawFilmEmblem(context, emblemX, y0 + 9);
+		}
 
 		// 左栏状态
 		String loc;
@@ -307,25 +331,32 @@ public class GuimuMemoryScreen extends Screen {
 		} else {
 			loc = "未进入记忆基地";
 		}
-		GodUi.text(context, "当前：" + loc, x0 + PAD, y0 + 16, GodUi.TEXT);
-		GodUi.textRight(context, snapshot.plotIndex() >= 0
+		MemoryMistTheme.text(context, "当前：" + loc, x0 + PAD, y0 + 16, MemoryMistTheme.TEXT);
+		MemoryMistTheme.textRight(context, snapshot.plotIndex() >= 0
 						? "第 " + (snapshot.plotIndex() + 1) + " 块地"
 						: "尚未分配地块",
-				x0 + PAD + leftW(), y0 + 16, GodUi.MUTED);
-		GodUi.text(context, "他人基地 / 在线玩家（选人「观看」）", x0 + PAD, y0 + 49, GodUi.TEXT2);
+				x0 + PAD + leftW(), y0 + 16, MemoryMistTheme.MUTED);
+		MemoryMistTheme.text(context, "他人基地 / 在线玩家（选人「观看」）", x0 + PAD, y0 + 49, MemoryMistTheme.TEXT2);
 		drawPlayerRows(context, x0, y0);
 
 		int hintY = Math.min(y0 + ph - 31, listTop() + LIST_VISIBLE * ROW_H + 20);
-		GodUi.text(context, "他人基地/镜像副本也可点「离开记忆基地」", x0 + PAD, hintY, GodUi.MUTED);
+		MemoryMistTheme.text(context, "他人基地/镜像副本也可点「离开记忆基地」", x0 + PAD, hintY, MemoryMistTheme.MUTED);
 
 		// 右栏：投影状态
 		int rx = rightX();
-		context.fill(rx - 9, y0 + 14, rx - 8, y0 + ph - 24, GodUi.PANEL_EDGE);
-		GodUi.text(context, "记忆投影 / 直播", rx, y0 + 4, GodUi.GOLD_HI);
+		MemoryMistTheme.drawFilmDivider(context, rx - 9, y0 + 14, y0 + ph - 24);
+		MemoryMistTheme.text(context, "记忆投影 / 直播", rx, y0 + 4, MemoryMistTheme.GOLD_HI);
 		drawWatchStatus(context, rx, y0);
 		int hintBase = Math.min(y0 + ph - 46, y0 + 104);
-		GodUi.text(context, "观看前需身处对方记忆世界；", rx, hintBase, GodUi.MUTED);
-		GodUi.text(context, "请求由对方在本面板同意后开播。", rx, hintBase + 11, GodUi.MUTED);
+		MemoryMistTheme.text(context, "观看前需身处对方记忆世界；", rx, hintBase, MemoryMistTheme.MUTED);
+		MemoryMistTheme.text(context, "请求由对方在本面板同意后开播。", rx, hintBase + 11, MemoryMistTheme.MUTED);
+		// 1.20.68：右栏「记忆入侵」按钮说明（按钮本体在 init() 里，服务端 ACTION_OPEN_INVASION=4）
+		if (invasionBtnW() >= 120) {
+			MemoryMistTheme.text(context, "记忆入侵：打开旧记忆时间线，", rx, invasionBtnY() + 24, MemoryMistTheme.MUTED);
+			MemoryMistTheme.text(context, "可回看并进入自己的过去。", rx, invasionBtnY() + 35, MemoryMistTheme.MUTED);
+		} else {
+			MemoryMistTheme.text(context, "旧记忆时间线", rx, invasionBtnY() + 24, MemoryMistTheme.MUTED);
+		}
 
 		super.render(context, mouseX, mouseY, delta);
 	}
@@ -333,7 +364,7 @@ public class GuimuMemoryScreen extends Screen {
 	private void drawPlayerRows(DrawContext context, int x0, int y0) {
 		List<GuimuMemoryUi.OtherPlayer> players = snapshot.players();
 		if (players.isEmpty()) {
-			GodUi.text(context, "当前没有其他在线玩家", x0 + PAD, listTop() + 4, GodUi.MUTED);
+			MemoryMistTheme.text(context, "当前没有其他在线玩家", x0 + PAD, listTop() + 4, MemoryMistTheme.MUTED);
 			return;
 		}
 		int start = page * LIST_VISIBLE;
@@ -344,15 +375,15 @@ public class GuimuMemoryScreen extends Screen {
 			}
 			GuimuMemoryUi.OtherPlayer p = players.get(idx);
 			int rowY = listTop() + i * ROW_H;
-			context.fill(x0 + PAD - 3, rowY - 1, x0 + PAD + leftW(), rowY + 15, GodUi.CARD);
+			context.fill(x0 + PAD - 3, rowY - 1, x0 + PAD + leftW(), rowY + 15, MemoryMistTheme.CARD);
 			String name = p.name();
 			if (name.length() > 10) {
 				name = name.substring(0, 10) + "…";
 			}
-			GodUi.text(context, name, x0 + PAD, rowY + 3,
-					p.allowed() ? GodUi.GOLD_HI : GodUi.TEXT);
+			MemoryMistTheme.text(context, name, x0 + PAD, rowY + 3,
+					p.allowed() ? MemoryMistTheme.GOLD_HI : MemoryMistTheme.TEXT);
 			if (p.pendingIncoming()) {
-				GodUi.text(context, "!", rowBtnX() - 9, rowY + 3, GodUi.GOLD);
+				MemoryMistTheme.text(context, "!", rowBtnX() - 9, rowY + 3, MemoryMistTheme.GOLD);
 			}
 		}
 	}
@@ -362,45 +393,45 @@ public class GuimuMemoryScreen extends Screen {
 		ClientWatchState.ConsentInfo consent = ClientWatchState.ownerConsent();
 		ClientWatchState.StreamInfo stream = ClientWatchState.stream();
 		if (consent != null) {
-			GodUi.text(context, "收到观看请求：" + consent.viewerName(), rx, y0 + 16, GodUi.GOLD_HI);
+			MemoryMistTheme.text(context, "收到观看请求：" + consent.viewerName(), rx, y0 + 16, MemoryMistTheme.GOLD_HI);
 			WatchSettings s = consent.settings();
-			GodUi.text(context, WatchMessages.presetName(s.preset()).getString()
+			MemoryMistTheme.text(context, WatchMessages.presetName(s.preset()).getString()
 					+ " " + s.preset().width() + "×" + s.preset().height() + " · " + s.fps() + "fps",
-					rx, y0 + 28, GodUi.TEXT2);
-			GodUi.text(context, "预估带宽 " + consent.estimatedKbps() + " kbps", rx, y0 + 40, GodUi.TEXT2);
-			GodUi.text(context, "仅传输游戏画面，不含聊天/桌面", rx, y0 + 52, GodUi.TEXT2);
+					rx, y0 + 28, MemoryMistTheme.TEXT2);
+			MemoryMistTheme.text(context, "预估带宽 " + consent.estimatedKbps() + " kbps", rx, y0 + 40, MemoryMistTheme.TEXT2);
+			MemoryMistTheme.text(context, "仅传输游戏画面，不含聊天/桌面", rx, y0 + 52, MemoryMistTheme.TEXT2);
 			return;
 		}
 		if (phase == ClientWatchState.Phase.STREAMING && stream != null) {
 			WatchSettings s = stream.settings();
 			if (stream.ownerRole()) {
-				GodUi.text(context, "正在直播：观众 " + stream.viewerName(), rx, y0 + 16, GodUi.GOLD_HI);
+				MemoryMistTheme.text(context, "正在直播：观众 " + stream.viewerName(), rx, y0 + 16, MemoryMistTheme.GOLD_HI);
 			} else {
-				GodUi.text(context, "正在观看：" + stream.ownerName(), rx, y0 + 16, GodUi.GOLD_HI);
+				MemoryMistTheme.text(context, "正在观看：" + stream.ownerName(), rx, y0 + 16, MemoryMistTheme.GOLD_HI);
 			}
-			GodUi.text(context, WatchMessages.presetName(s.preset()).getString()
+			MemoryMistTheme.text(context, WatchMessages.presetName(s.preset()).getString()
 					+ " " + s.preset().width() + "×" + s.preset().height() + " · " + stream.fps() + "fps",
-					rx, y0 + 28, GodUi.TEXT2);
-			GodUi.text(context, "预估带宽 " + s.estimatedKbps() + " kbps", rx, y0 + 40, GodUi.TEXT2);
+					rx, y0 + 28, MemoryMistTheme.TEXT2);
+			MemoryMistTheme.text(context, "预估带宽 " + s.estimatedKbps() + " kbps", rx, y0 + 40, MemoryMistTheme.TEXT2);
 			return;
 		}
 		switch (phase) {
 			case REQUESTING -> {
 				String owner = ClientWatchState.panel() != null
 						? ClientWatchState.panel().ownerName() : "对方";
-				GodUi.text(context, "已向 " + owner + " 发出观看申请", rx, y0 + 16, GodUi.GOLD_HI);
-				GodUi.text(context, "等待对方在记忆面板同意…", rx, y0 + 28, GodUi.TEXT2);
+				MemoryMistTheme.text(context, "已向 " + owner + " 发出观看申请", rx, y0 + 16, MemoryMistTheme.GOLD_HI);
+				MemoryMistTheme.text(context, "等待对方在记忆面板同意…", rx, y0 + 28, MemoryMistTheme.TEXT2);
 			}
 			case CONSENT_PENDING -> {
-				GodUi.text(context, "等待推流建立…", rx, y0 + 16, GodUi.GOLD_HI);
-				GodUi.text(context, "对方已同意，正在建立投影", rx, y0 + 28, GodUi.TEXT2);
+				MemoryMistTheme.text(context, "等待推流建立…", rx, y0 + 16, MemoryMistTheme.GOLD_HI);
+				MemoryMistTheme.text(context, "对方已同意，正在建立投影", rx, y0 + 28, MemoryMistTheme.TEXT2);
 			}
-			case STOPPING -> GodUi.text(context, "正在停止投影…", rx, y0 + 16, GodUi.TEXT2);
-			case PANEL -> GodUi.text(context, "正在申请观看…", rx, y0 + 16, GodUi.TEXT2);
+			case STOPPING -> MemoryMistTheme.text(context, "正在停止投影…", rx, y0 + 16, MemoryMistTheme.TEXT2);
+			case PANEL -> MemoryMistTheme.text(context, "正在申请观看…", rx, y0 + 16, MemoryMistTheme.TEXT2);
 			default -> {
-				GodUi.text(context, "状态：空闲（未观看 / 未直播）", rx, y0 + 16, GodUi.TEXT2);
-				GodUi.text(context, "左栏选玩家点「观看」发起请求，", rx, y0 + 30, GodUi.MUTED);
-				GodUi.text(context, "对方收到后可在同一面板同意/拒绝。", rx, y0 + 42, GodUi.MUTED);
+				MemoryMistTheme.text(context, "状态：空闲（未观看 / 未直播）", rx, y0 + 16, MemoryMistTheme.TEXT2);
+				MemoryMistTheme.text(context, "左栏选玩家点「观看」发起请求，", rx, y0 + 30, MemoryMistTheme.MUTED);
+				MemoryMistTheme.text(context, "对方收到后可在同一面板同意/拒绝。", rx, y0 + 42, MemoryMistTheme.MUTED);
 			}
 		}
 	}

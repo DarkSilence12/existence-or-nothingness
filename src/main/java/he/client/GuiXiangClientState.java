@@ -21,13 +21,15 @@ public final class GuiXiangClientState {
 	public static String hint = "";
 	public static int revival;
 	public static boolean main;
+	/** 服务端同步的「存在异类」占位状态（非虚无异类 eon_anomaly）；决定 J 开面板与取消化相 CD。 */
+	public static boolean existenceAnomaly;
 
 	private GuiXiangClientState() {
 	}
 
 	public static void apply(boolean active, String type, int level, int remaining,
 							 boolean unmasked, int redLevel, String hint, int revival,
-							 boolean main) {
+							 boolean main, boolean existenceAnomaly) {
 		GuiXiangClientState.active = active;
 		GuiXiangClientState.type = type == null ? "" : type;
 		GuiXiangClientState.level = level;
@@ -37,6 +39,7 @@ public final class GuiXiangClientState {
 		GuiXiangClientState.hint = hint == null ? "" : hint;
 		GuiXiangClientState.revival = revival;
 		GuiXiangClientState.main = main;
+		GuiXiangClientState.existenceAnomaly = existenceAnomaly;
 	}
 
 	public static void reset() {
@@ -49,6 +52,7 @@ public final class GuiXiangClientState {
 		hint = "";
 		revival = 0;
 		main = false;
+		existenceAnomaly = false;
 	}
 
 	/** 鬼类型 -> 显示名；本模组五鬼 + 鬼相走自己的 key，本体鬼走 smfs key。 */

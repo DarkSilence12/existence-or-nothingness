@@ -1,7 +1,6 @@
 package he.skill;
 
 import com.xie.smfs.api.TameableItemAPI;
-import com.xie.smfs.entity.GhostEntity;
 import com.xie.smfs.manager.GhostDomainManager;
 import com.xie.smfs.manager.MainGhostManager;
 import he.ExistenceOrNothingness;

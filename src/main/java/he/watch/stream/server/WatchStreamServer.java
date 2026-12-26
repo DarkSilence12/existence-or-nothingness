@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <h2>校验链（契约 §4 / 任务硬约束）</h2>
  * <ol>
  *   <li>分包长度：{@code readByteArray(MAX_CHUNK_BYTES)} 上限 30KB，超限直接丢弃并计数；</li>
- *   <li>发送者必须就是该 streamId 的 owner，否则丢弃并计 {@code invalidOwnerPackets}；</li>
+ *   <li>发送者必须就是该 streamId 的 owner，否则静默丢弃；</li>
  *   <li>viewer 必须在线，且 {@link WatchApi#context} 显示其仍在 owner 的记忆维度；</li>
  *   <li>通过后原样转发给 viewer（重新编码相同字段）。</li>
  * </ol>
@@ -59,9 +59,7 @@ public final class WatchStreamServer implements WatchStreamBridge {
 	/** streamId -> 流（帧包查找）。 */
 	private final Map<Long, ServerStream> byId = new ConcurrentHashMap<>();
 
-	private final AtomicLong invalidOwnerPackets = new AtomicLong();
 	private final AtomicLong malformedPackets = new AtomicLong();
-	private final AtomicLong forwardedFrames = new AtomicLong();
 
 	private volatile MinecraftServer server;
 	private volatile boolean registered;
@@ -99,12 +97,11 @@ public final class WatchStreamServer implements WatchStreamBridge {
 		}
 
 		long streamId = idSeq.incrementAndGet();
-		ServerStream stream = new ServerStream(streamId, ownerId, viewer.getUuid(), settings,
-				owner.getServer() == null ? 0L : owner.getServer().getTicks());
+		ServerStream stream = new ServerStream(streamId, ownerId, viewer.getUuid(), settings);
 		byOwner.put(ownerId, stream);
 		byId.put(streamId, stream);
 
-		// 契约 0x07（B 线客户端接收，线格式见 WatchProtocol.writeStart）
+		// 契约 0x07（B 线客户端接收，线格式见 WatchProtocol.readStart）
 		sendStartContract(owner, viewer, stream);
 		// C 线私有生命周期通道（C 客户端独占，绕过 0x07/0x09 先注册冲突）
 		sendLifeStart(owner, WatchStreamConfig.ROLE_OWNER, stream);
@@ -130,19 +127,6 @@ public final class WatchStreamServer implements WatchStreamBridge {
 	@Override
 	public boolean isStreaming(UUID owner) {
 		return owner != null && byOwner.containsKey(owner);
-	}
-
-	/**
-	 * 供总控挂到 {@code /guimu watch stop}：按主人玩家停止其当前推流（幂等；无流时 no-op）。
-	 *
-	 * <p>C 线<b>不注册任何命令根</b>（避免与 A 线 {@code /guimu basedim} 自检命令冲突），
-	 * 命令注册由总控统一完成；总控在命令执行处调用本静态方法即可。
-	 */
-	public static void stopByOwner(ServerPlayerEntity owner) {
-		if (owner == null) {
-			return;
-		}
-		INSTANCE.stop(owner.getUuid(), WatchStreamConfig.REASON_STOPPED);
 	}
 
 	// ------------------------------------------------------------------
@@ -182,7 +166,6 @@ public final class WatchStreamServer implements WatchStreamBridge {
 
 		// 硬校验：发送者必须就是该 streamId 的 owner。
 		if (!stream.owner.equals(sender.getUuid())) {
-			invalidOwnerPackets.incrementAndGet();
 			return;
 		}
 
@@ -219,11 +202,9 @@ public final class WatchStreamServer implements WatchStreamBridge {
 		out.writeByteArray(p.data());
 		ServerPlayNetworking.send(viewer, WatchChannels.S2C_FRAME, out);
 
-		stream.lastFrameTick = server.getTicks();
 		if (p.chunkIndex() == 0) {
 			stream.frameCount++;
 		}
-		forwardedFrames.incrementAndGet();
 	}
 
 	// ------------------------------------------------------------------
@@ -402,15 +383,7 @@ public final class WatchStreamServer implements WatchStreamBridge {
 	// 调试 / 统计
 	// ------------------------------------------------------------------
 
-	public long invalidOwnerPackets() {
-		return invalidOwnerPackets.get();
-	}
-
 	public long malformedPackets() {
 		return malformedPackets.get();
-	}
-
-	public long forwardedFrames() {
-		return forwardedFrames.get();
 	}
 }

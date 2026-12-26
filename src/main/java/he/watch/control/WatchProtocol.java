@@ -25,9 +25,6 @@ import java.util.UUID;
  */
 public final class WatchProtocol {
 
-	/** 聊天栏触发词：输入内容恰好等于它（允许首尾空白）时拦截，不发送。 */
-	public static final String TRIGGER_WORD = "观看";
-
 	/** 观看申请等待主人同意的超时时间（tick）：30 秒 × 20 tick/s。 */
 	public static final int REQUEST_TIMEOUT_TICKS = 30 * 20;
 
@@ -146,12 +143,6 @@ public final class WatchProtocol {
 	// ------------------------------------------------------------------
 	// 0x07 S2C_START（C 线发送，B 线接收；格式见类注释）
 	// ------------------------------------------------------------------
-
-	public static void writeStart(PacketByteBuf buf, long streamId, int presetOrdinal, int fps) {
-		buf.writeVarLong(streamId);
-		buf.writeVarInt(presetOrdinal);
-		buf.writeVarInt(fps);
-	}
 
 	public static StartData readStart(PacketByteBuf buf) {
 		return new StartData(buf.readVarLong(), buf.readVarInt(), buf.readVarInt());

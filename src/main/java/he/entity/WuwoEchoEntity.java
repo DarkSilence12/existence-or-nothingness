@@ -15,10 +15,10 @@ import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 
-import java.util.Comparator;
 import java.util.UUID;
 
 /**
@@ -314,16 +314,27 @@ public class WuwoEchoEntity extends GhostEntity implements EchoAppearance {
 		if (!(this.getWorld() instanceof ServerWorld world)) {
 			return null;
 		}
-		return world.getEntitiesByClass(PlayerEntity.class,
-						this.getBoundingBox().expand(SEARCH_RADIUS),
-						// 只排除旁观：创造模式进无我之境也要被影子追，
-						// 否则「进境测试」永远看不到残影扑人。残影只挂失明 / 缓慢 / 拽人，
-						// 不会删档、不会清背包；出境的恢复路径是 /changhe wuwo restore。
-						p -> p.isAlive() && !p.isSpectator()
-								&& !AnomalyEffects.isAnomaly(p))
-				.stream()
-				.min(Comparator.comparingDouble(this::squaredDistanceTo))
-				.orElse(null);
+		PlayerEntity nearest = null;
+		double nearestSq = Double.MAX_VALUE;
+		// 与原 getEntitiesByClass(…, expand(SEARCH_RADIUS)) 同一候选口径：玩家碰撞箱与扩展盒相交
+		Box searchBox = this.getBoundingBox().expand(SEARCH_RADIUS);
+		for (PlayerEntity player : world.getPlayers()) {
+			// 只排除旁观：创造模式进无我之境也要被影子追，
+			// 否则「进境测试」永远看不到残影扑人。残影只挂失明 / 缓慢 / 拽人，
+			// 不会删档、不会清背包；出境的恢复路径是 /changhe wuwo restore。
+			if (!player.isAlive() || player.isSpectator() || AnomalyEffects.isAnomaly(player)) {
+				continue;
+			}
+			if (!searchBox.intersects(player.getBoundingBox())) {
+				continue;
+			}
+			double sq = this.squaredDistanceTo(player);
+			if (sq < nearestSq) {
+				nearestSq = sq;
+				nearest = player;
+			}
+		}
+		return nearest;
 	}
 
 }

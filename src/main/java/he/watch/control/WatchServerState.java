@@ -78,14 +78,12 @@ public final class WatchServerState {
 		final UUID owner;
 		final UUID viewer;
 		final WatchSettings settings;
-		final long startTick;
 
-		StreamSession(long streamId, UUID owner, UUID viewer, WatchSettings settings, long startTick) {
+		StreamSession(long streamId, UUID owner, UUID viewer, WatchSettings settings) {
 			this.streamId = streamId;
 			this.owner = owner;
 			this.viewer = viewer;
 			this.settings = settings;
-			this.startTick = startTick;
 		}
 	}
 
@@ -354,7 +352,7 @@ public final class WatchServerState {
 
 		// 登记会话；S2C_START(0x07) 由 C 线推流实现发送，B 线不代发
 		StreamSession session = new StreamSession(requestId, request.owner, request.viewer,
-				request.settings, server.getTicks());
+				request.settings);
 		STREAMS.put(request.owner, session);
 		VIEWER_STREAM.put(request.viewer, request.owner);
 	}

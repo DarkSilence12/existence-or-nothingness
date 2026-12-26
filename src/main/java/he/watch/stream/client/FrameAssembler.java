@@ -157,8 +157,4 @@ final class FrameAssembler {
 	void clear() {
 		assemblies.clear();
 	}
-
-	int size() {
-		return assemblies.size();
-	}
 }

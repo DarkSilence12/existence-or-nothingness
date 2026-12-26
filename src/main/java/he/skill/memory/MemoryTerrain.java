@@ -62,6 +62,7 @@ public final class MemoryTerrain {
 			return;
 		}
 		int bottom = world.getBottomY();
+		BlockPos.Mutable pos = new BlockPos.Mutable();
 		for (int n = 0; n < count; n++) {
 			int index = cursor++ & (GRID * GRID - 1);
 			int gx = index % GRID;
@@ -79,22 +80,27 @@ public final class MemoryTerrain {
 			// 现实放一个、记忆里就成一片。这里从 top-1 往下找到第一块不透明整方块
 			// （草/土/石/沙等），最多找 24 格；找不到才退回原 top-1，保证空岛/玻璃地面有底。
 			int groundY = top - 1;
-			BlockState topState = world.getBlockState(new BlockPos(wx, groundY, wz));
+			pos.set(wx, groundY, wz);
+			BlockState topState = world.getBlockState(pos);
+			String topId = Registries.BLOCK.getId(topState.getBlock()).toString();
 			BlockState state = topState;
+			String id = topId;
 			for (int guard = 0; guard < 24 && groundY > bottom
-					&& !isTerrainGround(world, new BlockPos(wx, groundY, wz), state); guard++) {
+					&& !isTerrainGround(world, pos, state, id); guard++) {
 				groundY--;
-				state = world.getBlockState(new BlockPos(wx, groundY, wz));
+				pos.set(wx, groundY, wz);
+				state = world.getBlockState(pos);
+				id = Registries.BLOCK.getId(state.getBlock()).toString();
 			}
-			if (!isTerrainGround(world, new BlockPos(wx, groundY, wz), state)) {
+			if (!isTerrainGround(world, pos, state, id)) {
 				groundY = top - 1;
 				state = topState;
+				id = topId;
 			}
-			String id = Registries.BLOCK.getId(state.getBlock()).toString();
 			if (groundY != top - 1) {
 				// 全量追溯：把“地表采样跳过了什么家具”写清楚，下次一跑就能看到炼药台被跳过。
 				TraceLog.log("terrain skip-top at=%d,%d top=%s@%d ground=%s@%d",
-						wx, wz, Registries.BLOCK.getId(topState.getBlock()), top - 1, id, groundY);
+						wx, wz, topId, top - 1, id, groundY);
 			}
 			blocks[index] = (byte) indexOf(id);
 			int offset = groundY - centerY;
@@ -109,11 +115,11 @@ public final class MemoryTerrain {
 	 * 继续往下找真正踩得住的地面。炼药台/箱子/熔炉等带方块实体的直接跳过；
 	 * 工作台/铁砧等无方块实体但明显是家具的，按 id 排除。
 	 */
-	private static boolean isTerrainGround(ServerWorld world, BlockPos pos, BlockState state) {
+	private static boolean isTerrainGround(ServerWorld world, BlockPos pos, BlockState state, String id) {
 		if (state.isAir() || state.hasBlockEntity()) {
 			return false;
 		}
-		if (isFurniture(Registries.BLOCK.getId(state.getBlock()).toString())) {
+		if (isFurniture(id)) {
 			return false;
 		}
 		return state.isSolidBlock(world, pos);

@@ -54,13 +54,25 @@ public final class GodHud {
 		long now = System.currentTimeMillis();
 		if (now < domainToastUntil) {
 			int alpha = (int) (255 * Math.min(1.0, (domainToastUntil - now) / 900.0));
+			// 神谕主题短提示：暗金铭牌 + 菱形神纹 + 渐隐微光
 			String text = GodClientState.domainOn
 					? Text.translatable("gui.existence_or_nothingness.god.hud.domain_on").getString()
 					: Text.translatable("gui.existence_or_nothingness.god.hud.domain_off").getString();
+			int textW = client.textRenderer.getWidth(text);
+			int px = 10;
+			int py = height - 32;
+			int pw = textW + 30;
+			int pAlpha = alpha;
+			int bg = (Math.min(220, (int) (0xC8 * alpha / 255f)) << 24) | 0x14100A;
+			context.fill(px, py, px + pw, py + 15, bg);
+			int border = (pAlpha << 24) | (GodUi.GOLD_DIM & 0xFFFFFF);
+			GodUi.border(context, px, py, px + pw, py + 15, border);
+			GodUi.diamond(context, px + 7, py + 7, 2, ((int) (pAlpha * 0.9f) << 24) | (GodUi.GOLD & 0xFFFFFF));
+			GodUi.diamond(context, px + pw - 8, py + 7, 2, ((int) (pAlpha * 0.7f) << 24) | (GodUi.GOLD & 0xFFFFFF));
 			int color = (alpha << 24) | 0xEECD8D;
-			context.drawText(client.textRenderer, text, 14, height - 30, color, false);
-			context.fill(14, height - 18, 14 + Math.max(18,
-					client.textRenderer.getWidth(text)), height - 17, color);
+			context.drawText(client.textRenderer, text, px + 14, py + 4, color, false);
+			// 底部鎏金刻线
+			context.fill(px + 4, py + 14, px + pw - 4, py + 15, color);
 		}
 
 		// 全维度：边缘一圈圈压黑
@@ -104,8 +116,22 @@ public final class GodHud {
 		}
 		int alpha = age > 4500 ? (int) (255 * (6000 - age) / 1500) : 255;
 		int color = (alpha << 24) | 0xEECD8D;
+		int textW = client.textRenderer.getWidth(GodClientState.toast);
+		int cx = width / 2;
+		int ty = height - 88;
+		int pw = Math.min(width - 12, textW + 34);
+		int px = cx - pw / 2;
+		// 神谕公告铭牌：暗底 + 古金双线框 + 左右菱形，随提示一起淡出
+		int bgA = Math.min(200, alpha * 2 / 3);
+		context.fill(px, ty - 4, px + pw, ty + 12, (bgA << 24) | 0x15100A);
+		context.fill(px + 2, ty - 3, px + pw - 2, ty - 2, (Math.min(255, alpha * 2 / 3) << 24) | 0x3A2A18);
+		int lineColor = (Math.min(255, alpha * 3 / 4) << 24) | (GodUi.GOLD & 0xFFFFFF);
+		context.fill(px, ty - 4, px + pw, ty - 3, lineColor);
+		context.fill(px, ty + 11, px + pw, ty + 12, lineColor);
+		GodUi.diamond(context, px + 8, ty + 4, 2, (alpha << 24) | (GodUi.GOLD & 0xFFFFFF));
+		GodUi.diamond(context, px + pw - 9, ty + 4, 2, (alpha << 24) | (GodUi.GOLD & 0xFFFFFF));
 		context.drawCenteredTextWithShadow(client.textRenderer, GodClientState.toast,
-				width / 2, height - 88, color);
+				cx, ty, color);
 	}
 
 	/** 从四边往里叠的一圈圈半透明黑，越靠外越浓。 */

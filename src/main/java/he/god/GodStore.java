@@ -110,11 +110,6 @@ public final class GodStore {
 		save();
 	}
 
-	public static void setStage(int value) {
-		stage = value;
-		save();
-	}
-
 	/**
 	 * 退位 / 调试重置：把神位彻底空出来。
 	 *
@@ -142,19 +137,6 @@ public final class GodStore {
 		if (stage == STAGE_GOD && remaining > 0) {
 			remaining--;
 		}
-	}
-
-	public static boolean fullDomain() {
-		return he.god.domain.DomainState.fullDimension();
-	}
-
-	/** 神域总开关（真正的状态在 {@link he.god.domain.DomainState}）。 */
-	public static boolean domainOn() {
-		return he.god.domain.DomainState.enabled();
-	}
-
-	public static int radius() {
-		return he.god.domain.DomainState.radius();
 	}
 
 	public static String declaration() {
@@ -294,10 +276,6 @@ public final class GodStore {
 		return id != null && PLAYER_WHITELIST.contains(id);
 	}
 
-	public static boolean ghostAllowed(String type) {
-		return type != null && GHOST_WHITELIST.contains(type);
-	}
-
 	/**
 	 * 把玩家加入神域白名单（幂等，立即存盘）。
 	 *
@@ -359,10 +337,6 @@ public final class GodStore {
 		return ERASED_BLOCKS;
 	}
 
-	public static Set<UUID> erasedPlayers() {
-		return ERASED_PLAYERS;
-	}
-
 	public static boolean isErasedPlayer(UUID id) {
 		return id != null && ERASED_PLAYERS.contains(id);
 	}
@@ -382,13 +356,6 @@ public final class GodStore {
 	public static void erasePlayer(UUID id) {
 		if (id != null && ERASED_PLAYERS.add(id)) {
 			ERASED_TYPES.add("player:" + id);
-			save();
-		}
-	}
-
-	/** 把被抹除的鬼/方块类型放回刷新（白名单）。 */
-	public static void release(String type) {
-		if (ERASED_TYPES.remove(type) || ERASED_BLOCKS.remove(type)) {
 			save();
 		}
 	}

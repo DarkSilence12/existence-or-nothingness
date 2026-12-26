@@ -1722,11 +1722,20 @@ public final class GodRitual {
 		return null;
 	}
 
+	/**
+	 * 认碑：数连续 4 层底座。
+	 *
+	 * <p>1.20.71 起两种摆法都认：<b>倒置满级信标</b>（1.12.1 旧摆法、本模组「+ 满级信标」造出来的：
+	 * 贴着信标 9×9 → 7×7 → 5×5 → 3×3）与原版正放（贴着信标 3×3 → 9×9），取层数高的那个。
+	 */
 	private static int beaconLevel(ServerWorld world, BlockPos pos) {
+		return Math.max(scanPyramid(world, pos, true), scanPyramid(world, pos, false));
+	}
+
+	private static int scanPyramid(ServerWorld world, BlockPos pos, boolean inverted) {
 		int level = 0;
 		for (int layer = 1; layer <= 4; layer++) {
-			// 原版：贴着信标的是 3x3，越往下越大，最底下 9x9
-			int half = layer;
+			int half = inverted ? 5 - layer : layer;
 			int y = pos.getY() - layer;
 			boolean ok = true;
 			for (int dx = -half; dx <= half && ok; dx++) {
@@ -1973,10 +1982,11 @@ public final class GodRitual {
 		return player.getOffHandStack().getItem() == item;
 	}
 
+	/** 拆碑：倒置摆法（1.20.71 恢复）与原版正放都整座清掉，按实际认得的摆法来。 */
 	private static void removePyramid(ServerWorld world, BlockPos pos) {
+		boolean inverted = scanPyramid(world, pos, true) >= 4 && scanPyramid(world, pos, false) < 4;
 		for (int layer = 1; layer <= 4; layer++) {
-			// 和原版一致：3x3 / 5x5 / 7x7 / 9x9，最底下最大
-			int half = layer;
+			int half = inverted ? 5 - layer : layer;
 			int y = pos.getY() - layer;
 			for (int dx = -half; dx <= half; dx++) {
 				for (int dz = -half; dz <= half; dz++) {

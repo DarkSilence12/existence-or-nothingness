@@ -21,8 +21,4 @@ public record StreamStats(
 		long lastEncodeMs,
 		long lastCaptureMs,
 		double avgCaptureMs) {
-
-	public static StreamStats empty() {
-		return new StreamStats(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0D, 0L, 0L, 0.0D);
-	}
 }

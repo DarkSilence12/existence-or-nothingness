@@ -1,0 +1,8 @@
+{
+    "blend": { "func": "add", "srcrgb": "srcalpha", "dstrgb": "1-srcalpha" },
+    "vertex": "existence_or_nothingness:eon_domain_overlay",
+    "fragment": "existence_or_nothingness:eon_domain_overlay",
+    "attributes": [ "Position", "UV0", "Color" ],
+    "samplers": [],
+    "uniforms": []
+}

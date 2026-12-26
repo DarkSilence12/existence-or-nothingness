@@ -30,6 +30,10 @@ public final class SmfsCompat {
 	public static final boolean HAS_DOMAIN_EXTENSION =
 			exists("com.xie.smfs.manager.GhostDomainManager$GhostDomainExtension");
 
+	/** {@code SilenceHelper.applySilence} 一次性解析后的反射方法；解析失败为 null。 */
+	private static boolean silenceResolved;
+	private static java.lang.reflect.Method silenceApplyMethod;
+
 	private SmfsCompat() {
 	}
 
@@ -52,19 +56,34 @@ public final class SmfsCompat {
 			return;
 		}
 		if (HAS_SILENCE_HELPER) {
-			try {
-				Class<?> helper = Class.forName("com.xie.smfs.manager.SilenceHelper");
-				helper.getMethod("applySilence", LivingEntity.class, int.class, int.class)
-						.invoke(null, entity, duration, 0);
-				return;
-			} catch (Throwable t) {
-				ExistenceOrNothingness.LOGGER.warn(
-						"[{}] 调用本体 SilenceHelper 失败，退回直接挂 smfs:silence",
-						ExistenceOrNothingness.MOD_ID, t);
+			java.lang.reflect.Method silence = resolveSilenceMethod();
+			if (silence != null) {
+				try {
+					silence.invoke(null, entity, duration, 0);
+					return;
+				} catch (Throwable t) {
+					ExistenceOrNothingness.LOGGER.warn(
+							"[{}] 调用本体 SilenceHelper 失败，退回直接挂 smfs:silence",
+							ExistenceOrNothingness.MOD_ID, t);
+				}
 			}
 		}
 		entity.addStatusEffect(new StatusEffectInstance(
 				com.xie.smfs.registry.ModEffects.SILENCE, duration, 0, false, false, false));
+	}
+
+	/** 一次性解析 {@code SilenceHelper.applySilence}；失败缓存为 null，沿用 HAS_SILENCE_HELPER 兜底语义。 */
+	private static java.lang.reflect.Method resolveSilenceMethod() {
+		if (!silenceResolved) {
+			silenceResolved = true;
+			try {
+				Class<?> helper = Class.forName("com.xie.smfs.manager.SilenceHelper");
+				silenceApplyMethod = helper.getMethod("applySilence", LivingEntity.class, int.class, int.class);
+			} catch (Throwable ignored) {
+				silenceApplyMethod = null;
+			}
+		}
+		return silenceApplyMethod;
 	}
 
 	private static boolean exists(String className) {

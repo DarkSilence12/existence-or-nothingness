@@ -44,14 +44,20 @@ public final class GodBeacon {
 		return index < 0 ? "" : key.substring(0, index);
 	}
 
-	/** 在目标位置造一座满级信标（4 层金字塔 + 信标），不动已有方块。 */
+	/**
+	 * 在目标位置造一座满级信标（4 层金字塔 + 信标），不动已有方块。
+	 *
+	 * <p>1.20.71：按用户要求恢复 1.12.1 及更早的<b>倒置摆法</b>——信标压在金字塔顶上，
+	 * 贴着信标的是 9×9，往下 7×7 / 5×5 / 3×3（下尖上宽）。1.12.2 曾把它「改正」成原版正放，
+	 * 那不是用户要的；绑定 key、信标域锚点仍以信标本体坐标 pos 为准。
+	 */
 	public static boolean placeFull(ServerWorld world, BlockPos pos) {
 		if (!world.getBlockState(pos).isAir() && !world.getBlockState(pos).isReplaceable()) {
 			return false;
 		}
-		// 先验空间：金字塔 + 信标（原版：3x3 / 5x5 / 7x7 / 9x9，最底下最大）
+		// 先验空间：倒置金字塔（贴信标 9x9 / 7x7 / 5x5 / 3x3）
 		for (int layer = 1; layer <= 4; layer++) {
-			int half = layer;
+			int half = 5 - layer;
 			int y = pos.getY() - layer;
 			for (int dx = -half; dx <= half; dx++) {
 				for (int dz = -half; dz <= half; dz++) {
@@ -64,7 +70,7 @@ public final class GodBeacon {
 			}
 		}
 		for (int layer = 1; layer <= 4; layer++) {
-			int half = layer;
+			int half = 5 - layer;
 			int y = pos.getY() - layer;
 			for (int dx = -half; dx <= half; dx++) {
 				for (int dz = -half; dz <= half; dz++) {

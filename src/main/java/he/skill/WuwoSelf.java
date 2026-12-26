@@ -86,11 +86,6 @@ public final class WuwoSelf {
 		return lost;
 	}
 
-	/** 是否已经归零。 */
-	public static boolean isEmpty(PlayerEntity player) {
-		return get(player) <= 0;
-	}
-
 	// ------------------------------------------------------------------
 	// 每秒结算
 	// ------------------------------------------------------------------

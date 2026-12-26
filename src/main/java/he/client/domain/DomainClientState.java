@@ -29,19 +29,25 @@ import java.util.List;
  */
 public final class DomainClientState {
 
-	/** 圆心缓动系数（每 tick）。 */
+	/** 圆心缓动系数（每 tick）—— 1.20.63 起只作兜底：随身域的渲染圆心改用 player.getLerpedPos(tickDelta) 逐帧插值。 */
 	private static final double CENTER_LERP = 0.35;
 	/** 强度缓动系数（每 tick）。 */
 	private static final float STRENGTH_LERP = 0.22f;
-	/** 多久没收到包就开始淡出（毫秒）。 */
-	private static final long STALE_MS = 2000L;
+	/**
+	 * 多久没收到包就开始淡出（单位：<b>未暂停</b>的客户端 tick；40 tick = 2 秒）。
+	 *
+	 * <p>1.20.63：原来用 {@code System.currentTimeMillis()} 判 2000ms 过期 —— alt-tab / F11 切全屏 / Esc 暂停时
+	 * 单人集成服停服不再发 S2D_DOMAIN 包，真实时间照走 &gt; 2s 就被判过期 → 强度掉光、回来时神域「自动关上」。
+	 * 改为只按未暂停的客户端 tick 累计：{@code client.isPaused()} 时不累计、不衰减；{@link #accept} 收到包即清零。</p>
+	 */
+	private static final int STALE_TICKS = 40;
 
 	private static final List<Center> CENTERS = new ArrayList<>();
 
 	/**
 	 * {@link #visible} 的复用返回列表（#20 P1-2）。
 	 *
-	 * <p>仅渲染线程顺序使用：两个调用方（{@code DomainRender.last} 每帧、{@code spawnDust} 每 tick）
+	 * <p>仅渲染线程顺序使用：调用方（{@code DomainRender} 帧路径）
 	 * 都不保留返回列表，下一次调用先 clear。size&gt;3 时返回的 subList 是本列表的视图，同样不跨调用保留。
 	 */
 	private static final List<Center> VISIBLE_SCRATCH = new ArrayList<>();
@@ -53,7 +59,8 @@ public final class DomainClientState {
 	private static float strength;
 	private static float targetStrength;
 	private static boolean fullDimension;
-	private static long lastPacketAt;
+	/** 上次收包之后经过的「未暂停」客户端 tick 数（1.20.63：替代原来的毫秒墙钟过期判定）。 */
+	private static int ticksSincePacket;
 
 	private DomainClientState() {
 	}
@@ -66,6 +73,12 @@ public final class DomainClientState {
 		public final String dim;
 		public final boolean pinned;
 		public int radius;
+
+		/**
+		 * 1.20.63：本地神的随身域（未锚定 + 本地玩家是神）——渲染期圆心用 {@code player.getLerpedPos(tickDelta)} 逐帧插值，
+		 * 与相机同一条插值，飞行时不跳台阶。每 tick 由 {@link DomainClientState#tick} 刷新；锚定域恒为 false。
+		 */
+		public boolean followLocal;
 
 		public double tx;
 		public double ty;
@@ -87,14 +100,12 @@ public final class DomainClientState {
 			this.rz = z;
 		}
 
-		/** 视觉半径：开域时先撑出一个明显的圈子，再长到 R。 */
+		/**
+		 * 视觉半径：1.20.64 起直接返回完整 R（不再用 {@code strength} 在 0.3s 内把半径从 0.35R 爆涨到 R ——
+		 * 开域过程改由 {@link GodDomainVfx} 的三幕时间线控制：地面径向铺开 / 穹顶自天顶垂落 / 收束成型）。
+		 */
 		public double visualRadius() {
-			return radius * (0.35 + 0.65 * strength);
-		}
-
-		/** 视觉浓度：几乎一开就看得见，不是慢慢从 0 淡进来。 */
-		public static float visibility() {
-			return 0.45f + 0.55f * strength;
+			return radius;
 		}
 
 		public boolean contains(double x, double y, double z) {
@@ -145,7 +156,7 @@ public final class DomainClientState {
 	}
 
 	private static void accept(List<Center> incoming, float strength, boolean full) {
-		lastPacketAt = System.currentTimeMillis();
+		ticksSincePacket = 0;
 		targetStrength = strength;
 		fullDimension = full;
 
@@ -195,10 +206,13 @@ public final class DomainClientState {
 			return;
 		}
 
-		long now = System.currentTimeMillis();
-		boolean stale = now - lastPacketAt > STALE_MS;
-		if (stale) {
-			targetStrength = 0.0f;
+		// 1.20.63：过期判定改按「未暂停的客户端 tick」累计 —— Esc 暂停 / 切屏时集成服停服不发包不再算过期，
+		// 回来后神域保持原样；只有真正连续 40 个未暂停 tick 没收到包才开始淡出。
+		if (!client.isPaused()) {
+			ticksSincePacket++;
+			if (ticksSincePacket > STALE_TICKS) {
+				targetStrength = 0.0f;
+			}
 		}
 		if (strength < targetStrength) {
 			strength = Math.min(targetStrength, strength + STRENGTH_LERP);
@@ -207,19 +221,18 @@ public final class DomainClientState {
 		}
 
 		String dim = dimensionId(world);
+		boolean god = isLocalGod(client);
+		// CENTER_LERP 的 tick 缓动只当兜底（供 contains()/visible()/fog 等非渲染查询用）；
+		// 随身域的渲染圆心由 GodDomainVfx.renderCenter() 用 player.getLerpedPos(tickDelta) 逐帧插值。
 		for (Center center : CENTERS) {
 			if (!center.dim.equals(dim)) {
 				continue;
 			}
+			center.followLocal = god && !center.pinned;
 			center.rx += (center.tx - center.rx) * CENTER_LERP;
 			center.ry += (center.ty - center.ry) * CENTER_LERP;
 			center.rz += (center.tz - center.rz) * CENTER_LERP;
-		}
-		if (isLocalGod(client)) {
-			for (Center center : CENTERS) {
-				if (center.pinned || !center.dim.equals(dim)) {
-					continue;
-				}
+			if (center.followLocal) {
 				center.rx = player.getX();
 				center.ry = player.getY();
 				center.rz = player.getZ();
@@ -264,11 +277,6 @@ public final class DomainClientState {
 			return list.subList(0, 3);
 		}
 		return list;
-	}
-
-	/** 相机是否在任意一座域里。 */
-	public static boolean inside(Vec3d camera, ClientWorld world) {
-		return containing(world, camera) != null;
 	}
 
 	/** 相机所在的那座域（不在任何域里返回 {@code null}）。 */
@@ -332,16 +340,11 @@ public final class DomainClientState {
 		return fullDimension;
 	}
 
-	/** 客户端已经没有任何域在生效。 */
-	public static boolean idle() {
-		return strength <= 0.01f && CENTERS.isEmpty();
-	}
-
 	public static void reset() {
 		CENTERS.clear();
 		strength = 0.0f;
 		targetStrength = 0.0f;
 		fullDimension = false;
-		lastPacketAt = 0L;
+		ticksSincePacket = 0;
 	}
 }

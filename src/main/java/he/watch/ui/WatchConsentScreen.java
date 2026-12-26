@@ -12,6 +12,7 @@ import net.minecraft.text.Text;
  * {@code /watchconsent ui <id>} 打开，聊天里的 {@code [同意]/[拒绝]} 可直接点）。
  *
  * <p>必须包含隐私说明「仅传输游戏画面，不含聊天栏/桌面」。
+ * 1.20.56：冷青监视器主题 + 按窗口大小等比收缩布局（小 GUI 缩放 / 窄窗口不溢出）。
  *
  * @author 长河
  * @license MIT
@@ -29,14 +30,45 @@ public class WatchConsentScreen extends Screen {
 		this.info = info;
 	}
 
+	private int pw() {
+		return Math.min(PANEL_W, Math.max(180, width - 12));
+	}
+
+	private int ph() {
+		return Math.min(PANEL_H, Math.max(160, height - 12));
+	}
+
+	private int px() {
+		return (width - pw()) / 2;
+	}
+
+	private int py() {
+		return (height - ph()) / 2;
+	}
+
+	/** 相对原 340×252 设计的缩放系数（≤1），文字字号不变，只压缩留白与坐标。 */
+	private float scale() {
+		return Math.min(1.0F, Math.min(pw() / (float) PANEL_W, ph() / (float) PANEL_H));
+	}
+
+	private int oy(int base) {
+		return py() + Math.round(base * scale());
+	}
+
+	private int pad() {
+		return Math.round(PAD * scale());
+	}
+
 	@Override
 	protected void init() {
-		int x0 = (width - PANEL_W) / 2;
-		int y0 = (height - PANEL_H) / 2;
-		int btnY = y0 + PANEL_H - 28;
-		int btnW = 120;
+		int x0 = px();
+		int y0 = py();
+		int panelW = pw();
+		int panelH = ph();
+		int btnY = y0 + panelH - 28;
 		int gap = 10;
-		int startX = x0 + (PANEL_W - (btnW * 2 + gap)) / 2;
+		int btnW = Math.min(120, (panelW - pad() * 2 - gap) / 2);
+		int startX = x0 + (panelW - (btnW * 2 + gap)) / 2;
 
 		boolean active = isActive();
 		addDrawableChild(new WatchUi.Button(startX, btnY, btnW, 20,
@@ -50,30 +82,33 @@ public class WatchConsentScreen extends Screen {
 	@Override
 	public void render(DrawContext context, int mouseX, int mouseY, float delta) {
 		renderBackground(context);
-		int x0 = (width - PANEL_W) / 2;
-		int y0 = (height - PANEL_H) / 2;
-		WatchUi.panel(context, x0, y0, PANEL_W, PANEL_H);
+		int x0 = px();
+		int y0 = py();
+		int panelW = pw();
+		int panelH = ph();
+		int textX = x0 + pad();
+		WatchUi.panel(context, x0, y0, panelW, panelH);
 
 		WatchUi.textCentered(context,
 				Text.translatable(WatchMessages.SCREEN_CONSENT_TITLE),
-				x0 + PANEL_W / 2, y0 + 12, WatchUi.GOLD_HI);
+				x0 + panelW / 2, oy(12), WatchUi.GOLD_HI);
 
 		WatchSettings settings = info.settings();
 		WatchUi.text(context,
 				Text.translatable(WatchMessages.SCREEN_CONSENT_VIEWER, info.viewerName()),
-				x0 + PAD, y0 + 34, WatchUi.TEXT);
+				textX, oy(34), WatchUi.TEXT);
 
 		WatchUi.text(context,
 				Text.translatable(WatchMessages.SCREEN_CONSENT_PRESET,
 						WatchMessages.presetName(settings.preset()),
 						settings.preset().width(), settings.preset().height()),
-				x0 + PAD, y0 + 54, WatchUi.TEXT2);
+				textX, oy(54), WatchUi.TEXT2);
 		WatchUi.text(context,
 				Text.translatable(WatchMessages.SCREEN_CONSENT_FPS, settings.fps()),
-				x0 + PAD, y0 + 70, WatchUi.TEXT2);
+				textX, oy(70), WatchUi.TEXT2);
 		WatchUi.text(context,
 				Text.translatable(WatchMessages.SCREEN_CONSENT_BANDWIDTH, info.estimatedKbps()),
-				x0 + PAD, y0 + 86, WatchUi.TEXT2);
+				textX, oy(86), WatchUi.TEXT2);
 
 		int loadLevel = settings.loadLevel();
 		int loadColor = loadLevel == 2 ? WatchUi.RED
@@ -82,17 +117,19 @@ public class WatchConsentScreen extends Screen {
 				Text.translatable(WatchMessages.SCREEN_CONSENT_LOAD,
 						settings.encoderLoadPercent() + "%",
 						Text.translatable(WatchMessages.loadLevelKey(loadLevel))),
-				x0 + PAD, y0 + 102, loadColor);
+				textX, oy(102), loadColor);
 
-		int contentW = PANEL_W - PAD * 2;
+		int contentW = panelW - pad() * 2;
 		WatchUi.textWrapped(context, Text.translatable(WatchMessages.SCREEN_CONSENT_PRIVACY),
-				x0 + PAD, y0 + 122, contentW, WatchUi.GREEN);
+				textX, oy(122), contentW, WatchUi.GREEN);
 		WatchUi.textWrapped(context, Text.translatable(WatchMessages.SCREEN_CONSENT_HINT),
-				x0 + PAD, y0 + 148, contentW, WatchUi.MUTED);
+				textX, oy(148), contentW, WatchUi.MUTED);
 
 		if (!isActive()) {
+			// 过期提示不压到底部按钮
+			int expiredY = Math.min(oy(180), y0 + panelH - 42);
 			WatchUi.text(context, Text.translatable(WatchMessages.SCREEN_CONSENT_EXPIRED),
-					x0 + PAD, y0 + 180, WatchUi.RED);
+					textX, expiredY, WatchUi.RED);
 		}
 
 		super.render(context, mouseX, mouseY, delta);

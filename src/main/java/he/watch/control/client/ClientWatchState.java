@@ -254,30 +254,6 @@ public final class ClientWatchState {
 	// 聊天触发 / 面板动作
 	// ------------------------------------------------------------------
 
-	/** 聊天栏输入恰好「观看」时调用（由 ALLOW_CHAT 事件触发）。 */
-	public static void onTrigger() {
-		if (MinecraftClient.getInstance().player == null) {
-			return;
-		}
-		switch (phase) {
-			case STREAMING -> MinecraftClient.getInstance()
-					.setScreen(new WatchStatusScreen());
-			case STOPPING -> actionBar(WatchMessages.tr(WatchMessages.MSG_STOPPING));
-			case CONSENT_PENDING -> {
-				if (ownerConsent != null) {
-					MinecraftClient.getInstance().setScreen(new WatchConsentScreen(ownerConsent));
-				} else {
-					actionBar(WatchMessages.tr(WatchMessages.MSG_REQUEST_IN_PROGRESS));
-				}
-			}
-			case PANEL ->
-				// 重新向服务端拉取最新面板（主人可能已开播 / 离线），不使用可能过期的本地缓存
-				sendIntent();
-			case REQUESTING -> actionBar(WatchMessages.tr(WatchMessages.MSG_REQUEST_IN_PROGRESS));
-			case IDLE -> sendIntent();
-		}
-	}
-
 	/** 客户端命令 / 聊天按钮：打开主人同意面板。 */
 	public static void openConsentScreen(long requestId) {
 		if (ownerConsent != null && ownerConsent.requestId() == requestId) {
@@ -463,24 +439,54 @@ public final class ClientWatchState {
 		int width = renderer.getWidth(value);
 		int x = 4;
 		int y = 4;
-		context.fill(x - 2, y - 2, x + width + 4, y + 10, 0x90000000);
-		context.drawText(renderer, value, x, y, 0xFFFFFFFF, true);
+		// 1.20.56 记忆直播 HUD：冷青监视器小面板（扫描线底 + REC 红点闪烁 + 信号条 + 细框角标）
+		int panelX1 = x - 2;
+		int panelY1 = y - 2;
+		int panelX2 = x + width + 22;
+		int panelY2 = y + 11;
+		context.fill(panelX1, panelY1, panelX2, panelY2, 0xC8070E11);
+		for (int sy = panelY1 + 3; sy < panelY2 - 2; sy += 3) {
+			context.fill(panelX1 + 2, sy, panelX2 - 2, sy + 1, 0x160E90A0);
+		}
+		context.fill(panelX1, panelY1, panelX2, panelY1 + 1, 0xFF4FB6C4);
+		context.fill(panelX1, panelY2 - 1, panelX2, panelY2, 0xFF235660);
+		context.fill(panelX1, panelY1, panelX1 + 1, panelY2, 0xFF4FB6C4);
+		context.fill(panelX2 - 1, panelY1, panelX2, panelY2, 0xFF235660);
+		// 左上 REC 红点闪烁
+		boolean recOn = (System.nanoTime() / 1_000_000_000.0 % 1.2) < 0.75;
+		context.fill(x, y + 2, x + 3, y + 5, recOn ? 0xFFFF5A5F : 0x55FF5A5F);
+		// 文字（避开 REC 点）
+		context.drawText(renderer, value, x + 6, y, 0xFFDFF6F8, true);
+		// 右上 3 格冷青信号条
+		for (int i = 0; i < 3; i++) {
+			int bx = panelX2 - 13 + i * 3;
+			int bh = 3 + i * 2;
+			context.fill(bx, panelY2 - 2 - bh, bx + 2, panelY2 - 2,
+					i == 2 ? 0xFF9EEEF5 : 0xFF4FB6C4);
+		}
 
-		// 手动关闭入口（主人 / 访客通用）：按钮样式提示 + 绑键 J，调用统一 requestManualStop 流程
+		// 手动关闭入口（主人 / 访客通用）：冷青监视器按键提示 + 绑键 J，调用统一 requestManualStop 流程
 		String stopLabel = WatchMessages.tr(WatchMessages.HUD_STOP_BUTTON).getString();
 		int stopWidth = renderer.getWidth(stopLabel);
 		int boxY = y + 13;
-		context.fill(x - 2, boxY - 1, x + stopWidth + 8, boxY + 11, 0xFF8A8A8A);
-		context.fill(x - 1, boxY, x + stopWidth + 7, boxY + 10, 0xD0202020);
-		context.drawText(renderer, stopLabel, x + 2, boxY + 1, 0xFFFFFFFF, true);
+		int boxX1 = x - 2;
+		int boxX2 = x + stopWidth + 10;
+		context.fill(boxX1, boxY - 1, boxX2, boxY + 12, 0xE00A171B);
+		context.fill(boxX1, boxY - 1, boxX2, boxY, 0xFF4FB6C4);
+		context.fill(boxX1, boxY + 11, boxX2, boxY + 12, 0xFF235660);
+		context.fill(boxX1, boxY - 1, boxX1 + 1, boxY + 12, 0xFF4FB6C4);
+		context.fill(boxX2 - 1, boxY - 1, boxX2, boxY + 12, 0xFF235660);
+		context.fill(boxX1 + 4, boxY + 4, boxX1 + 6, boxY + 7, 0xFFFF5A5F);
+		context.drawText(renderer, stopLabel, x + 4, boxY + 1, 0xFFDFF6F8, true);
 
-		// 访客观看时附带天幕板位置调整提示
+		// 访客观看时附带天幕板位置调整提示（半透明冷青细条）
 		if (!stream.ownerRole()) {
 			String hint = WatchMessages.tr(WatchMessages.HUD_PANEL_HINT).getString();
 			int hintY = boxY + 15;
 			int hintWidth = renderer.getWidth(hint);
-			context.fill(x - 2, hintY - 2, x + hintWidth + 4, hintY + 10, 0x60000000);
-			context.drawText(renderer, hint, x, hintY, 0xFFD8D8D8, true);
+			context.fill(x - 2, hintY - 2, x + hintWidth + 6, hintY + 10, 0x7A070E11);
+			context.fill(x - 2, hintY - 2, x - 1, hintY + 10, 0xFF4FB6C4);
+			context.drawText(renderer, hint, x + 2, hintY, 0xFFA9D6DA, true);
 		}
 	}
 

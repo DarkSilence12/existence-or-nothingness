@@ -256,11 +256,6 @@ public final class MemoryVolume {
 		return key == null || key.isEmpty() ? null : rebuildStableState(key);
 	}
 
-	/** 采集是否仍在分帧进行中（未完成也未中止）。 */
-	public boolean isCapturing() {
-		return capturing;
-	}
-
 	/**
 	 * v12：封段兜底——分帧采集还没跑完就要封段时，同步把「中心一小块」补齐并提交。
 	 *

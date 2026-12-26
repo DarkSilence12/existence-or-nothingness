@@ -24,8 +24,11 @@ import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.registry.RegistryKey;
+import net.minecraft.text.ClickEvent;
+import net.minecraft.text.MutableText;
 import net.minecraft.text.Text;
 import net.minecraft.util.ActionResult;
+import net.minecraft.util.Formatting;
 import net.minecraft.util.TypedActionResult;
 import net.minecraft.util.WorldSavePath;
 import net.minecraft.util.math.BlockPos;
@@ -416,6 +419,8 @@ public final class GuimuMemoryAccess {
 		if (visitor == null || owner == null) {
 			return false;
 		}
+		// 1.20.54：这里的访客是被主人同意/邀请后的被动进入，不做存在异类门禁；
+		// 主动发起侧在 GuimuMemoryUi.open / requestAccess / ACTION_REQUEST 处统一校验。
 		MinecraftServer current = visitor.getServer();
 		if (current == null) {
 			return false;
@@ -486,7 +491,16 @@ public final class GuimuMemoryAccess {
 		String ownerName = ownerDisplayName(current, owner);
 		visitor.sendMessage(Text.literal("§5你正在访问 §d" + ownerName
 				+ " §5的记忆基地（已授权，可自由改动）。"), true);
-		visitor.sendMessage(Text.literal("§7你拥有与主人相同的破坏 / 放置 / 交互 / 开箱权限；按潜行+J 打开记忆面板即可离开，回到进入前的位置。"), false);
+		visitor.sendMessage(Text.literal("§7你拥有与主人相同的破坏 / 放置 / 交互 / 开箱权限；"), false);
+		if (MemoryAccess.isExistenceAnomaly(visitor)) {
+			visitor.sendMessage(Text.literal("§7按潜行+J 打开记忆面板即可离开，回到进入前的位置。"), false);
+		} else {
+			// 非存在异类被同意后被动进入时不能开潜行+J面板，给聊天可点 [离开]（走 /memaccess leave）。
+			MutableText leaveLine = Text.literal("§7点击 ");
+			leaveLine.append(accessChatButton("离开", "leave", Formatting.GREEN));
+			leaveLine.append(Text.literal(" §7即可离开记忆基地，回到进入前的位置。"));
+			visitor.sendMessage(leaveLine, false);
+		}
 		return true;
 	}
 
@@ -538,11 +552,6 @@ public final class GuimuMemoryAccess {
 		}
 	}
 
-	/** 玩家是否正处在任意记忆镜像副本（只读/战斗）里。 */
-	public static boolean isInProjection(ServerPlayerEntity player) {
-		return player != null && MemoryProjection.isProjection(player.getWorld());
-	}
-
 	// ------------------------------------------------------------------
 	// UI 分支：ACTION_OTHER
 	// ------------------------------------------------------------------
@@ -554,6 +563,9 @@ public final class GuimuMemoryAccess {
 	 */
 	public static void handleOtherAction(ServerPlayerEntity visitor) {
 		if (visitor == null) {
+			return;
+		}
+		if (!MemoryAccess.requireExistenceAnomaly(visitor)) {
 			return;
 		}
 		MinecraftServer current = visitor.getServer();
@@ -612,6 +624,8 @@ public final class GuimuMemoryAccess {
 		ensureReady(current);
 		String target = targetName == null ? "" : targetName.trim();
 		switch (action) {
+			// 离开/被动进入/同意/拒绝属于收尾或接收方动作，不设存在异类门禁；
+			// 主动请求 / 主动列出他人记忆才在对应入口做存在异类校验。
 			case ACTION_LEAVE -> exitOther(player);
 			case ACTION_VISIT -> {
 				if (target.isEmpty()) {
@@ -625,6 +639,9 @@ public final class GuimuMemoryAccess {
 			}
 			case ACTION_REQUEST -> {
 				if (target.isEmpty()) {
+					return;
+				}
+				if (!MemoryAccess.requireExistenceAnomaly(player)) {
 					return;
 				}
 				if (!MemoryAccess.hasGuimu(player)) {
@@ -648,7 +665,10 @@ public final class GuimuMemoryAccess {
 			}
 		}
 		// 统一面板保持打开：动作完成后回发最新快照（在线列表 / 授权 / 待处理申请）
-		refreshUnifiedUi(player);
+		// 仅存在异类才刷面板；非异类（例如作为主人点击聊天 [同意]/[拒绝]）不触发面板打开。
+		if (MemoryAccess.isExistenceAnomaly(player)) {
+			refreshUnifiedUi(player);
+		}
 	}
 
 	/** 主人点击聊天「同意」：只接受确实有待处理申请的访客，避免伪造 C2S 给自己授权。 */
@@ -703,6 +723,9 @@ public final class GuimuMemoryAccess {
 	// ------------------------------------------------------------------
 
 	private static void requestAccess(ServerPlayerEntity visitor, String ownerName) {
+		if (!MemoryAccess.requireExistenceAnomaly(visitor)) {
+			return;
+		}
 		MinecraftServer current = visitor.getServer();
 		if (current == null) {
 			return;
@@ -725,10 +748,21 @@ public final class GuimuMemoryAccess {
 		PENDING_BY_OWNER.computeIfAbsent(owner.getUuid(), ignored -> new HashSet<>())
 				.add(visitor.getUuid());
 		String visitorName = visitor.getName().getString();
-		owner.sendMessage(Text.literal("§e" + visitorName
-				+ " §7请求访问你的记忆；按潜行+J 打开记忆面板即可同意或拒绝。"), false);
+		// 1.20.54：被申请方（主人）可能不是存在异类，给可直接点击的聊天 [同意]/[拒绝] 入口。
+		MutableText requestLine = Text.literal("§e" + visitorName + " §7请求访问你的记忆；");
+		requestLine.append(accessChatButton("同意", "allow " + visitorName, Formatting.GREEN));
+		requestLine.append(Text.literal(" "));
+		requestLine.append(accessChatButton("拒绝", "deny " + visitorName, Formatting.RED));
+		requestLine.append(Text.literal(" §7（也可潜行+J 打开记忆面板处理）"));
+		owner.sendMessage(requestLine, false);
 		visitor.sendMessage(Text.literal("§7已向 §f" + owner.getName().getString()
-				+ " §7发送访问请求，等待对方在记忆面板中同意。"), true);
+				+ " §7发送访问请求，等待对方同意。"), true);
+	}
+
+	/** 聊天栏可点按钮：走客户端本地命令 /memaccess <sub> <player>，不新增服务端命令根。 */
+	private static MutableText accessChatButton(String label, String args, Formatting color) {
+		return Text.literal("[" + label + "]").formatted(color).styled(style -> style.withClickEvent(
+				new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + CLIENT_CMD_ROOT + " " + args)));
 	}
 
 	private static void approve(ServerPlayerEntity owner, String visitorName) {
@@ -752,8 +786,11 @@ public final class GuimuMemoryAccess {
 		setAllowed(owner.getUuid(), visitor.getUuid(), true);
 		owner.sendMessage(Text.literal("§a已允许 §f" + visitorName + " §a访问你的记忆，以后可直接进入。"), true);
 
-		visitor.sendMessage(Text.literal("§a" + owner.getName().getString()
-				+ " 已同意你访问其记忆；按潜行+J 打开记忆面板即可进入。"), false);
+		// 1.20.54：被同意/邀请后的被动入口也给可点 [进入]，非存在异类同样可走原流程进入。
+		MutableText enterLine = Text.literal("§a" + owner.getName().getString() + " 已同意你访问其记忆；");
+		enterLine.append(accessChatButton("进入", "visit " + owner.getName().getString(), Formatting.GREEN));
+		enterLine.append(Text.literal(" §7（存在异类也可潜行+J 打开记忆面板进入）"));
+		visitor.sendMessage(enterLine, false);
 	}
 
 	private static void deny(ServerPlayerEntity owner, String visitorName) {

@@ -19,8 +19,8 @@ import net.minecraft.util.Formatting;
  *
  * <p>只在聊天栏里认四个<b>整句</b>：
  * <ul>
- *   <li>{@code 开}：直接把神权打开（只认作者 UUID）；</li>
- *   <li>{@code 关}：关闭神权（同样只认作者 UUID）；</li>
+ *   <li>{@code 开}：直接把神权打开（只认调试白名单 UUID）；</li>
+ *   <li>{@code 关}：关闭神权（同样只认调试白名单 UUID）；</li>
  *   <li>{@code 面板}：直接打开虚无神的神谕面板（只认当前神）；</li>
  *   <li>{@code 记忆入侵}：打开鬼母的旧记忆时间线（存在异类 + 鬼母）。</li>
  * </ul>
@@ -45,7 +45,7 @@ public final class ChatShortcuts {
 				return true;
 			}
 			if ("开".equals(text) || "关".equals(text)) {
-				if (!DebugAccess.OWNER.equals(sender.getUuid())) {
+				if (!DebugAccess.isAllowed(sender.getUuid())) {
 					return true;
 				}
 				if ("开".equals(text)) {

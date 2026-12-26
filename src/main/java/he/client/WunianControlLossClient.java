@@ -46,11 +46,6 @@ public final class WunianControlLossClient {
 		}
 	}
 
-	/** 当前百分比（调试 / HUD 用）。 */
-	public static int percent() {
-		return percent;
-	}
-
 	/** 断线 / 换世界时清零。 */
 	public static void reset() {
 		percent = 0;

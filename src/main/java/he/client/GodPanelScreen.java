@@ -119,7 +119,8 @@ public class GodPanelScreen extends Screen {
 	@Override
 	protected void init() {
 		pw = clamp((int) (width * 0.84f), 330, 520);
-		ph = clamp((int) (height * 0.78f), 196, 300);
+		// 1.20.56：常见 427×240 逻辑分辨率下也要给卷宗正文与页脚留出足够高度（避免正文压按钮）。
+		ph = clamp((int) (height * 0.92f), 196, 300);
 		pw = Math.min(pw, width - 12);
 		ph = Math.min(ph, height - 12);
 		x0 = (width - pw) / 2;
@@ -216,6 +217,16 @@ public class GodPanelScreen extends Screen {
 				GodClientState.domainOn, b -> {
 					GodClientState.domainOn = !GodClientState.domainOn;
 					GodClientState.send("domain_switch", GodClientState.domainOn ? 1 : 0, "");
+					rebuild();
+				}));
+		// 神域渲染模式开关：本模组自研 GLSL 管线（eon）↔ 鬼域附属 guiyu 原生鬼域渲染（guiyu）
+		// 点一下立刻生效并写盘（config/existence_or_nothingness_client.json）
+		addDrawableChild(new GodUi.GodButton(contentX + 84, contentY + 162, contentW - 84, 18,
+				Text.translatable(he.client.EonClientConfig.isGuiyuDomainRenderMode()
+						? "gui.existence_or_nothingness.god.panel.domain.render_mode_guiyu"
+						: "gui.existence_or_nothingness.god.panel.domain.render_mode_eon"),
+				false, b -> {
+					he.client.EonClientConfig.toggleDomainRenderMode();
 					rebuild();
 				}));
 	}
@@ -930,8 +941,8 @@ public class GodPanelScreen extends Screen {
 	public void render(DrawContext context, int mouseX, int mouseY, float delta) {
 		renderBackground(context);
 		context.fill(x0 - 1, y0 - 1, x0 + pw + 1, y0 + ph + 1, 0x88000000);
-		context.fill(x0, y0, x0 + pw, y0 + ph, GodUi.PANEL_BG);
-		GodUi.border(context, x0, y0, x0 + pw, y0 + ph, GodUi.PANEL_EDGE);
+		// 1.20.56 神谕祭坛卷宗主题：暗色卷宗底 + 羊皮内衬 + 鎏金浮雕双框 / 四角神纹。
+		GodUi.drawOracleBackdrop(context, x0, y0, pw, ph);
 
 		double auraT = auraClock();
 		float auraBreath = auraPulse(auraT, 3.4, 0);
@@ -941,9 +952,12 @@ public class GodPanelScreen extends Screen {
 		context.fill(x0 + 1, y0 + 1, x0 + 1 + accentW, y0 + 2,
 				auraBlend(AURA_DARK_GOLD, AURA_PALE_GOLD, 0.20f + 0.80f * auraBreath));
 
+		// 标题祭坛铭牌（卷宗签头）
+		GodUi.drawOraclePlacard(context, x0 + 7, y0 + 5, Math.min(pw - 34, 210), 21);
 		renderHeader(context);
-		context.fill(x0 + 7, bodyY, x0 + 8, bodyY + bodyH, GodUi.PANEL_EDGE);
-		context.fill(x0 + 8, y0 + ph - 24, x0 + pw - 8, y0 + ph - 23, GodUi.PANEL_EDGE);
+		GodUi.drawOracleDivider(context, x0 + 8, bodyY - 1, x0 + pw - 8);
+		context.fill(x0 + 7, bodyY, x0 + 8, bodyY + bodyH, GodUi.GOLD_DIM);
+		GodUi.drawOracleDivider(context, x0 + 8, y0 + ph - 24, x0 + pw - 8);
 
 		switch (tab) {
 			case 0 -> renderDomain(context);
@@ -1032,6 +1046,15 @@ public class GodPanelScreen extends Screen {
 		GodUi.text(context,
 				Text.translatable("gui.existence_or_nothingness.god.panel.domain.tip_beacon").getString(),
 				contentX, lineY + 24, GodUi.GOLD_DIM);
+
+		// 渲染模式：左边标签，右边按钮（按钮在 initDomain 里加）
+		int modeY = contentY + 167;
+		GodUi.text(context,
+				Text.translatable("gui.existence_or_nothingness.god.panel.domain.render_mode").getString(),
+				contentX, modeY, GodUi.MUTED);
+		GodUi.text(context,
+				Text.translatable("gui.existence_or_nothingness.god.panel.domain.render_mode_tip").getString(),
+				contentX, modeY + 22, GodUi.GOLD_DIM);
 	}
 
 	private void renderPassives(DrawContext context, int mouseX, int mouseY) {

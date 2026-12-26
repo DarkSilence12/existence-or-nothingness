@@ -117,6 +117,8 @@ public final class WunianSkillController {
 
 	public static void init() {
 		ServerTickEvents.END_WORLD_TICK.register(WunianSkillController::onWorldTick);
+		// 1.20.71：断念 / 沉寂对 MobEntity 真正停 AI（施加即停、解封 / 到期 / 死亡 / 移除即恢复）
+		ServerTickEvents.END_WORLD_TICK.register(WunianSeal::tickWorld);
 		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
 			if (handler.player != null) {
 				forget(handler.player.getUuid());

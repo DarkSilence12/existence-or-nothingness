@@ -195,7 +195,7 @@ public final class GodPowers {
 				e -> e != god && e.isAlive()
 						&& !he.entity.EchoEntity.isMemoryReplay(e)
 						&& !he.compat.YangJianGuard.isProtected(e)
-						&& !isGodsTamedGhost(god, e))) {
+						&& (!(e instanceof GhostEntity) || !isGodsTamedGhost(god, e)))) {
 			double distance = candidate.squaredDistanceTo(god);
 			if (distance < bestDistance) {
 				bestDistance = distance;
@@ -240,23 +240,20 @@ public final class GodPowers {
 	// 抹除
 	// ------------------------------------------------------------------
 
-	/** 打中即抹除：不看伤害，只看有没有命中。 */
+	/**
+	 * 打中即抹除：不看伤害，只看有没有命中。
+	 *
+	 * <p>1.20.71：<b>不再用「有主」拦截抹除</b>（用户口径：「我说我要抹就是要抹」）——
+	 * 有主之鬼（包括别的玩家驾驭的鬼）照样先吃 ∞ 灵异伤害再走 {@link #erase}；
+	 * 抹除时把驾驭这只鬼的玩家的驾驭槽 / 主鬼槽一起清掉（{@link #releaseTamingOfErasedType}），
+	 * 类型进封锁名单，不留「鬼被抹了但驾驭还在」的脏数据。
+	 */
 	public static void hit(Entity entity, PlayerEntity source) {
 		if (entity == null || entity == source) {
 			return;
 		}
 		// 记忆回放体不能被神格「打中即抹除」：否则 erase 会把 EchoEntity 类型整体封进封锁清单
 		if (he.entity.EchoEntity.isMemoryReplay(entity)) {
-			return;
-		}
-		// 有主之鬼不进抹除链：旧行为会把别的玩家驾驭的鬼连类型一起封死，
-		// 对方整条驾驭链当场报废；代打早已按「神自己的鬼」跳过，
-		// 手动攻击这里补齐同一口径（有主的一律不抹，只抹野生鬼）。
-		if (isTamedGhost(entity)) {
-			if (source instanceof ServerPlayerEntity god) {
-				god.sendMessage(Text.translatable("msg.existence_or_nothingness.god.erase_tamed")
-						.formatted(Formatting.GRAY), true);
-			}
 			return;
 		}
 		// 先结算 ∞ 点灵异伤害，再走抹除：玩家 / 厉鬼 / 普通生物都吃这一下。
@@ -313,37 +310,104 @@ public final class GodPowers {
 		}
 	}
 
+	/** 本体驾驭槽数量（smfs 0..9）。 */
+	private static final int GHOST_SLOT_COUNT = 10;
+
 	/**
-	 * 这只鬼是否被任意在线玩家驾驭。
+	 * 1.20.71：神明抹掉「有主之鬼」时，顺手清掉驾驭这只鬼的玩家的驾驭关联。
 	 *
-	 * <p>只看「有没有人驾驭这个类型」——本体没有「这只实体归谁」的查询，
-	 * 而驾驭是以类型为粒度登记的，所以类型有主即视为有主之鬼。
+	 * <p>本体的驾驭以<b>类型</b>为粒度登记（{@code TameableItemAPI.hasTamedGhost / getGhostTypeInSlot}），
+	 * 被抹鬼的类型一旦被任何在线玩家驾驭：
+	 * <ol>
+	 *   <li>把这些玩家鬼槽（0..9）里所有该类型的槽 {@code clearGhostSlot} 清空；</li>
+	 *   <li>若清掉的槽正是主鬼槽（{@code MainGhostManager.getMainGhostSlot}），
+	 *       {@code MainGhostManager.switchToNextMainGhost} 把主鬼切到下一个还有鬼的槽（没有就留在原槽=空）；</li>
+	 *   <li>{@code PlayerEvents.recalculateAllSpiritAttributesFromSlots} 按剩余鬼槽重算灵异属性；</li>
+	 *   <li>给鬼主人一条提示（{@code god.ghost_erased_owner}），并打完整日志。</li>
+	 * </ol>
+	 * 本模组各技能链（鬼母 / 无闻 / 无视 / 五行 / 无我 / 鬼相 …）都是每 tick 用 {@code hasTamedGhost} 实时判断，
+	 * 类型被清掉后自然失效，不会出现空指针 / 卡死。离线玩家的存档槽位不在这里改（上线后按本体逻辑处理）。
+	 *
+	 * @return 被清掉驾驭槽的在线玩家数
 	 */
-	private static boolean isTamedGhost(Entity entity) {
-		if (!(entity instanceof GhostEntity)) {
-			return false;
+	private static int releaseTamingOfErasedType(ServerWorld world, EntityType<?> type, PlayerEntity source) {
+		if (world == null || world.getServer() == null || type == null) {
+			return 0;
 		}
-		if (entity.getWorld() == null || entity.getWorld().getServer() == null) {
-			return false;
+		final var api = ExistenceOrNothingness.tameable();
+		if (api == null) {
+			return 0;
 		}
-		try {
-			var api = ExistenceOrNothingness.tameable();
-			if (api == null) {
-				return false;
-			}
-			String type = Registries.ENTITY_TYPE.getId(entity.getType()).getPath();
-			for (ServerPlayerEntity player : entity.getWorld().getServer()
-					.getPlayerManager().getPlayerList()) {
-				if (api.hasTamedGhost(player, type)) {
-					return true;
+		final String path = Registries.ENTITY_TYPE.getId(type).getPath();
+		final String typeId = Registries.ENTITY_TYPE.getId(type).toString();
+		int owners = 0;
+		for (ServerPlayerEntity owner : world.getServer().getPlayerManager().getPlayerList()) {
+			try {
+				if (!api.hasTamedGhost(owner, path)) {
+					continue;
 				}
+				int mainSlot = -1;
+				try {
+					mainSlot = com.xie.smfs.manager.MainGhostManager.getMainGhostSlot(owner);
+				} catch (Throwable ignored) {
+					// 本体版本差异：拿不到主鬼槽就不动主鬼
+				}
+				int cleared = 0;
+				boolean clearedMain = false;
+				for (int slot = 0; slot < GHOST_SLOT_COUNT; slot++) {
+					String t;
+					try {
+						t = api.getGhostTypeInSlot(owner, slot);
+					} catch (Throwable th) {
+						continue;
+					}
+					if (t == null || !t.equals(path)) {
+						continue;
+					}
+					try {
+						api.clearGhostSlot(owner, slot);
+						cleared++;
+						if (slot == mainSlot) {
+							clearedMain = true;
+						}
+					} catch (Throwable th) {
+						ExistenceOrNothingness.LOGGER.warn(
+								"[{}] 抹除：清玩家 {} 的鬼槽 {}（type={}）失败：{}",
+								ExistenceOrNothingness.MOD_ID, owner.getName().getString(), slot, typeId, th.toString());
+					}
+				}
+				if (cleared <= 0) {
+					// 驾驭登记在，但槽里读不到同类型物品（本体版本差异 / 数据异常）—— 仍按已清论处提示 + 告警
+					ExistenceOrNothingness.LOGGER.warn(
+							"[{}] 抹除：玩家 {} 登记驾驭 type={} 但 10 个槽里都没读到该类型，无法清槽",
+							ExistenceOrNothingness.MOD_ID, owner.getName().getString(), typeId);
+					continue;
+				}
+				if (clearedMain) {
+					try {
+						com.xie.smfs.manager.MainGhostManager.switchToNextMainGhost(owner);
+					} catch (Throwable t) {
+						// 主鬼槽切了个空槽也不影响：hasMainGhost 会返回 false
+					}
+				}
+				try {
+					PlayerEvents.recalculateAllSpiritAttributesFromSlots(owner);
+				} catch (Throwable ignored) {
+					// 本体版本差异
+				}
+				owners++;
+				owner.sendMessage(Text.translatable("msg.existence_or_nothingness.god.ghost_erased_owner",
+						Text.literal(typeId)).formatted(Formatting.DARK_PURPLE), false);
+				ExistenceOrNothingness.LOGGER.info(
+						"[{}] 神明抹除有主之鬼 type={} owner={} 已清驾驭槽 {} 个（主鬼槽被清={}）",
+						ExistenceOrNothingness.MOD_ID, typeId, owner.getName().getString(), cleared, clearedMain);
+			} catch (Throwable t) {
+				ExistenceOrNothingness.LOGGER.warn(
+						"[{}] 抹除：清理玩家 {} 的驾驭关联失败 type={}：{}",
+						ExistenceOrNothingness.MOD_ID, owner.getName().getString(), typeId, t.toString());
 			}
-		} catch (Throwable t) {
-			ExistenceOrNothingness.LOGGER.warn("[{}] 查询鬼的归属失败，按有主处理以免误抹",
-					ExistenceOrNothingness.MOD_ID, t);
-			return true;
 		}
-		return false;
+		return owners;
 	}
 
 	/** 抹掉一个实体：玩家永ban，其它类型进封锁清单。 */
@@ -367,6 +431,18 @@ public final class GodPowers {
 		GodStore.eraseType(type);
 		// 厉鬼还要接进主包的封锁：封锁界面里看得到，封满了照样能解「终结灵异时代」
 		lockInBase(world, entity.getType(), source);
+		// 1.20.71：有主之鬼照样抹 —— 抹除时把主人的驾驭槽 / 主鬼槽一起清掉，
+		// 不留「鬼被抹了但驾驭还在」的脏数据（清不到 / 没主人时返回 0）
+		int releasedOwners = releaseTamingOfErasedType(world, entity.getType(), source);
+		if (releasedOwners > 0) {
+			ExistenceOrNothingness.LOGGER.info(
+					"[{}] 神明抹除有主之鬼 type={} owners={} 已封锁（GodStore + lockGhostType）并已清驾驭",
+					ExistenceOrNothingness.MOD_ID, type, releasedOwners);
+			if (source instanceof ServerPlayerEntity god) {
+				god.sendMessage(Text.translatable("msg.existence_or_nothingness.god.erase_tamed_done",
+						Text.literal(type), releasedOwners).formatted(Formatting.DARK_PURPLE), false);
+			}
+		}
 		dissolve(world, entity);
 		if (entity instanceof LivingEntity living) {
 			living.setHealth(0);

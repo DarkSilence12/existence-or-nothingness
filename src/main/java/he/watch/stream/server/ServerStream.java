@@ -19,17 +19,14 @@ final class ServerStream {
 	final UUID owner;
 	final UUID viewer;
 	final WatchSettings settings;
-	final long startTick;
 
-	volatile long lastFrameTick;
 	volatile long frameCount;
 	volatile boolean stopNotified;
 
-	ServerStream(long streamId, UUID owner, UUID viewer, WatchSettings settings, long startTick) {
+	ServerStream(long streamId, UUID owner, UUID viewer, WatchSettings settings) {
 		this.streamId = streamId;
 		this.owner = owner;
 		this.viewer = viewer;
 		this.settings = settings;
-		this.startTick = startTick;
 	}
 }

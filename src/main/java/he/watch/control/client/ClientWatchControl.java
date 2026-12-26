@@ -269,11 +269,6 @@ public final class ClientWatchControl {
 		}
 	}
 
-	/** 当前是否正在拖动天幕板（只读，供自检 / 界面提示）。 */
-	public static boolean isDragging() {
-		return dragging;
-	}
-
 	private static void finishDrag(MinecraftClient client) {
 		dragging = false;
 		if (client.player != null) {

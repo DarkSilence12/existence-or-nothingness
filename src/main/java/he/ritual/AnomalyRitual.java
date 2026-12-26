@@ -159,6 +159,10 @@ public final class AnomalyRitual {
 		ServerPlayConnectionEvents.DISCONNECT.register(
 				(handler, server) -> {
 					try {
+						AnomalyEffects.forget(handler.player.getUuid());
+					} catch (Throwable ignored) {
+					}
+					try {
 						onDisconnect(handler.player);
 					} catch (Throwable t) {
 						ExistenceOrNothingness.LOGGER.warn("[{}] 仪式下线处理异常",

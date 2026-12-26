@@ -4,6 +4,8 @@ import com.xie.smfs.api.TameableItemAPI;
 import he.ExistenceOrNothingness;
 import he.anomaly.ExistenceAnomaly;
 import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.text.Text;
+import net.minecraft.util.Formatting;
 
 /**
  * 记忆回溯的统一门禁：<b>存在异类 + 鬼母</b>，缺一不可。
@@ -37,6 +39,26 @@ public final class MemoryAccess {
 	}
 
 	private MemoryAccess() {
+	}
+
+	/** 鬼母潜行袭击（记忆面板 / 记忆基地 / 记忆直播）的统一拒绝提示。 */
+	public static final String EXISTENCE_ANOMALY_REQUIRED_HINT =
+			"只有存在异类才能使用鬼母的记忆能力。";
+
+	/**
+	 * 鬼母潜行袭击的统一门禁：不是存在异类时给出灰字提示并返回 {@code false}。
+	 * 供面板打开、全部面板动作、C2S 二次校验与记忆直播入口复用。
+	 */
+	public static boolean requireExistenceAnomaly(ServerPlayerEntity player) {
+		if (isExistenceAnomaly(player)) {
+			return true;
+		}
+		if (player != null) {
+			ExistenceOrNothingness.LOGGER.info("[{}] 拒绝非存在异类使用鬼母记忆能力：{}",
+					ExistenceOrNothingness.MOD_ID, player.getName().getString());
+			player.sendMessage(Text.literal(EXISTENCE_ANOMALY_REQUIRED_HINT).formatted(Formatting.GRAY), true);
+		}
+		return false;
 	}
 
 	/** 玩家是否已经是存在线「存在异类」（占位标记已写入即可）。 */

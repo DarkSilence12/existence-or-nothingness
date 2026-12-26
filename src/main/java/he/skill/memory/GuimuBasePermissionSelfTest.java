@@ -3,8 +3,10 @@ package he.skill.memory;
 import com.mojang.authlib.GameProfile;
 import com.xie.smfs.api.TameableItemAPI;
 import he.ExistenceOrNothingness;
+import he.anomaly.ExistenceAnomaly;
 import he.diag.SelfTestWatchdog;
 import he.registry.ModItems;
+import he.player.ExistenceAnomalyCarrier;
 import he.watch.WatchApi;
 import he.watch.api.MemoryContext;
 import net.fabricmc.fabric.api.entity.FakePlayer;
@@ -21,6 +23,7 @@ import net.minecraft.block.ChestBlock;
 import net.minecraft.block.entity.ChestBlockEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
+import net.minecraft.nbt.NbtCompound;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
@@ -94,6 +97,8 @@ public final class GuimuBasePermissionSelfTest {
 	private static long stateSinceTick;
 	private static long joinTick = -1L;
 	private static ServerPlayerEntity player;
+	/** 1.20.54：自检临时授予存在异类身份，清理时原样还原。 */
+	private static NbtCompound preAnomalyData;
 
 	/** chain 开始时真实存档的 GodStore 神格阶段（只读记录；全程不调用 setStage，收尾比对）。 */
 	private static int godStageAtStart = Integer.MIN_VALUE;
@@ -318,6 +323,12 @@ public final class GuimuBasePermissionSelfTest {
 			log("读取 GodStore.stage 失败（不影响记忆自检）", throwable);
 		}
 		equip = equipGuimuIfNeeded(p);
+		// 1.20.54：鬼母潜行袭击 / 基地进出仅限存在异类，自检临时授予并记录原值以便还原。
+		if (p instanceof ExistenceAnomalyCarrier carrier) {
+			preAnomalyData = carrier.eon$getExistenceAnomalyData().copy();
+			ExistenceAnomaly.markPlaceholder(p);
+			log("自检临时授予存在异类身份 isExistenceAnomaly=" + MemoryAccess.isExistenceAnomaly(p));
+		}
 		PHASES.clear();
 		buildPhases();
 		log("chain 准备完成：真实玩家 " + p.getName().getString() + "，共 " + PHASES.size() + " 个阶段");
@@ -702,6 +713,10 @@ public final class GuimuBasePermissionSelfTest {
 						stageNow == he.god.GodStore.STAGE_GOD);
 			} catch (Throwable throwable) {
 				log("收尾读取 GodStore.stage 失败", throwable);
+			}
+			if (preAnomalyData != null && player instanceof ExistenceAnomalyCarrier carrier) {
+				carrier.eon$setExistenceAnomalyData(preAnomalyData);
+				preAnomalyData = null;
 			}
 			if (equip != null && player != null) {
 				equip.restore(player);

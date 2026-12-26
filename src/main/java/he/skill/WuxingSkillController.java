@@ -418,15 +418,6 @@ public final class WuxingSkillController {
 		}
 	}
 
-	/** 复苏进度 0.0 ~ 1.0。 */
-	public static float revivalRatio(PlayerEntity player) {
-		int[] progress = WuxingRevival.progress(player);
-		if (progress == null || progress[1] <= 0) {
-			return 0f;
-		}
-		return Math.max(0f, Math.min(1f, (float) progress[0] / (float) progress[1]));
-	}
-
 	/** 找到无形鬼所在的驾驭槽，没有返回 -1。 */
 	public static int ghostSlot(PlayerEntity player) {
 		TameableItemAPI api = ExistenceOrNothingness.tameable();

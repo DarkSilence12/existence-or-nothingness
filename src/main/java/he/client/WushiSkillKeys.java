@@ -120,6 +120,10 @@ public final class WushiSkillKeys {
 			if (!sneaking && GuiXiangClientState.active && GuiXiangClientState.main
 					&& ExistenceOrNothingness.WUXING_GHOST.equals(GuiXiangClientState.type)) {
 				WuxingClientState.sendVanish();
+			} else if (!sneaking && !GuiXiangClientState.active && GuiXiangClientState.main
+					&& GuiXiangClientState.existenceAnomaly) {
+				// 存在异类未化相按 J：只请求打开「鬼相·化相」面板，不直接发化相包。
+				GuiXiangPanelClient.open();
 			} else {
 				sendAction(ModNetworking.ACTION_ATTACK);
 			}
@@ -137,8 +141,8 @@ public final class WushiSkillKeys {
 		GhostSkillSystem.registerJSkillHandler(guimu, () -> {
 			boolean sneaking = net.minecraft.client.MinecraftClient.getInstance().player != null
 					&& net.minecraft.client.MinecraftClient.getInstance().player.isSneaking();
-			// 潜行袭击 = 记忆基地入口；普通 J 才是腐朽之拥。
-			if (sneaking) {
+			// 潜行袭击 = 记忆基地入口（仅存在异类）；非异类不接管潜行 J，回落到普通 J（腐朽之拥），不吞按键。
+			if (sneaking && GuimuClientState.awakened) {
 				sendGuimuMemory();
 			} else {
 				sendAction(ModNetworking.ACTION_ATTACK);
@@ -231,7 +235,8 @@ public final class WushiSkillKeys {
 				org.lwjgl.glfw.GLFW.GLFW_KEY_J);
 		net.minecraft.client.MinecraftClient client =
 				net.minecraft.client.MinecraftClient.getInstance();
-		if (pressed && !guimuMemoryHeld && client.player != null && client.player.isSneaking()) {
+		if (pressed && !guimuMemoryHeld && client.player != null && client.player.isSneaking()
+				&& GuimuClientState.awakened) {
 			sendGuimuMemory();
 		}
 		guimuMemoryHeld = pressed;

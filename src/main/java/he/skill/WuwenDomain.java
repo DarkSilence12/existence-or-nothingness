@@ -101,8 +101,9 @@ public final class WuwenDomain {
 		// 写进鬼域附属：无闻/无视第 2 层、双鬼第 4 层
 		GuiyuDomainCompat.setPlayerLevel(player, level);
 
-		ExistenceOrNothingness.LOGGER.info("[{}] {} 张开了 {} 级无闻鬼域",
-				ExistenceOrNothingness.MOD_ID, player.getName().getString(), level);
+		ExistenceOrNothingness.LOGGER.info("[{}] {} 张开了 {} 级无闻鬼域 | guiyu 等级核对 {}",
+				ExistenceOrNothingness.MOD_ID, player.getName().getString(), level,
+				GuiyuDomainCompat.auditLine(player));
 	}
 
 	/** 收起鬼域：先收掉两个鬼的域内状态，再交给本体清理效果 / 能力。 */

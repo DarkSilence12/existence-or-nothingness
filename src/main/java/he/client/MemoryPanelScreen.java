@@ -70,7 +70,7 @@ public class MemoryPanelScreen extends Screen {
 		listY = y0 + 42;
 		listH = ph - 42 - 34;
 
-		addDrawableChild(new GodUi.GodButton(x0 + pw - 24, y0 + 8, 16, 16,
+		addDrawableChild(new MemoryMistTheme.MemoryButton(x0 + pw - 24, y0 + 8, 16, 16,
 				Text.literal("×"), false, b -> close()));
 
 		buildTargetButtons();
@@ -90,7 +90,7 @@ public class MemoryPanelScreen extends Screen {
 			if (!target.online) {
 				name += " §7[离线]";
 			}
-			addDrawableChild(new GodUi.GodButton(leftX, listY + row * ROW_H, leftW, ROW_H - 2,
+			addDrawableChild(new MemoryMistTheme.MemoryButton(leftX, listY + row * ROW_H, leftW, ROW_H - 2,
 					Text.literal(name), index == targetIndex, b -> {
 						selectTarget(index);
 						rebuild();
@@ -98,12 +98,12 @@ public class MemoryPanelScreen extends Screen {
 		}
 		int pages = (targets.size() + MAX_ROWS - 1) / MAX_ROWS;
 		if (pages > 1) {
-			addDrawableChild(new GodUi.GodButton(leftX, listY + listH - 16, 28, 14,
+			addDrawableChild(new MemoryMistTheme.MemoryButton(leftX, listY + listH - 16, 28, 14,
 					Text.literal("‹"), false, b -> {
 						targetPage = Math.max(0, targetPage - 1);
 						rebuild();
 					}));
-			addDrawableChild(new GodUi.GodButton(leftX + leftW - 28, listY + listH - 16, 28, 14,
+			addDrawableChild(new MemoryMistTheme.MemoryButton(leftX + leftW - 28, listY + listH - 16, 28, 14,
 					Text.literal("›"), false, b -> {
 						targetPage = Math.min(pages - 1, targetPage + 1);
 						rebuild();
@@ -127,7 +127,7 @@ public class MemoryPanelScreen extends Screen {
 			String label = "第 " + segment.index + " 段  " + time
 					+ "  §7可拿 " + segment.objects
 					+ (segment.tracks > 0 ? " §8轨迹 " + segment.tracks : "");
-			addDrawableChild(new GodUi.GodButton(rightX, listY + row * ROW_H, rightW, ROW_H - 2,
+			addDrawableChild(new MemoryMistTheme.MemoryButton(rightX, listY + row * ROW_H, rightW, ROW_H - 2,
 					Text.literal(label), segment.index == selectedSegment, b -> {
 						selectedSegment = segment.index;
 						rebuild();
@@ -135,12 +135,12 @@ public class MemoryPanelScreen extends Screen {
 		}
 		int pages = (target.segments.size() + MAX_ROWS - 1) / MAX_ROWS;
 		if (pages > 1) {
-			addDrawableChild(new GodUi.GodButton(rightX, listY + listH - 16, 28, 14,
+			addDrawableChild(new MemoryMistTheme.MemoryButton(rightX, listY + listH - 16, 28, 14,
 					Text.literal("‹"), false, b -> {
 						segmentPage = Math.max(0, segmentPage - 1);
 						rebuild();
 					}));
-			addDrawableChild(new GodUi.GodButton(rightX + rightW - 28, listY + listH - 16, 28, 14,
+			addDrawableChild(new MemoryMistTheme.MemoryButton(rightX + rightW - 28, listY + listH - 16, 28, 14,
 					Text.literal("›"), false, b -> {
 						segmentPage = Math.min(pages - 1, segmentPage + 1);
 						rebuild();
@@ -150,7 +150,7 @@ public class MemoryPanelScreen extends Screen {
 
 	private void buildFooter() {
 		MemoryUi.TargetView target = selected();
-		ButtonWidget enter = addDrawableChild(new GodUi.GodButton(
+		ButtonWidget enter = addDrawableChild(new MemoryMistTheme.MemoryButton(
 				x0 + pw - 116, y0 + ph - 24, 100, 18,
 				Text.literal("进入记忆"), true, b -> enter()));
 		enter.active = target != null && target.online && selectedSegment >= 0;
@@ -199,21 +199,26 @@ public class MemoryPanelScreen extends Screen {
 	@Override
 	public void render(DrawContext context, int mouseX, int mouseY, float delta) {
 		renderBackground(context);
-		context.fill(x0, y0, x0 + pw, y0 + ph, GodUi.PANEL_BG);
-		GodUi.border(context, x0, y0, x0 + pw, y0 + ph, GodUi.PANEL_EDGE);
-		GodUi.text(context, "鬼母记忆", x0 + 14, y0 + 12, GodUi.GOLD_HI);
-		GodUi.textRight(context, "选玩家 → 选时间段", x0 + pw - 34, y0 + 12, GodUi.TEXT2);
+		// 鬼母记忆主题底纹：幽紫黑雾 + 胶片齿孔 + 紫青微光边
+		MemoryMistTheme.drawBackdrop(context, x0, y0, pw, ph);
+		MemoryMistTheme.text(context, "鬼母记忆", x0 + 14, y0 + 12, MemoryMistTheme.GOLD_HI);
+		// 胶片盘徽记（在标题右侧，避开文字与右上关闭按钮）
+		int emblemX = x0 + 14 + textRenderer.getWidth("鬼母记忆") + 12;
+		if (emblemX < x0 + pw - 40) {
+			MemoryMistTheme.drawFilmEmblem(context, emblemX, y0 + 17);
+		}
+		MemoryMistTheme.textRight(context, "选玩家 → 选时间段", x0 + pw - 34, y0 + 12, MemoryMistTheme.TEXT2);
 
 		if (targets.isEmpty()) {
-			GodUi.textCentered(context, "还没有任何记忆段。先让鬼母记一会儿。",
-					x0 + pw / 2, y0 + ph / 2, GodUi.MUTED);
+			MemoryMistTheme.textCentered(context, "还没有任何记忆段。先让鬼母记一会儿。",
+					x0 + pw / 2, y0 + ph / 2, MemoryMistTheme.MUTED);
 		} else {
-			GodUi.text(context, "记忆的主人", leftX, y0 + 30, GodUi.TEXT2);
-			GodUi.text(context, "时间段", rightX, y0 + 30, GodUi.TEXT2);
+			MemoryMistTheme.text(context, "记忆的主人", leftX, y0 + 30, MemoryMistTheme.TEXT2);
+			MemoryMistTheme.text(context, "时间段", rightX, y0 + 30, MemoryMistTheme.TEXT2);
 			MemoryUi.TargetView target = selected();
 			if (target != null) {
-				GodUi.text(context, target.online ? "§a在线" : "§7离线 · 不能结算",
-						rightX + rightW - 78, y0 + 30, target.online ? GodUi.TEXT2 : GodUi.RED);
+				MemoryMistTheme.text(context, target.online ? "§a在线" : "§7离线 · 不能结算",
+						rightX + rightW - 78, y0 + 30, target.online ? MemoryMistTheme.TEXT2 : MemoryMistTheme.RED);
 			}
 		}
 		super.render(context, mouseX, mouseY, delta);

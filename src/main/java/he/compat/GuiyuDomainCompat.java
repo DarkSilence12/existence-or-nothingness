@@ -83,6 +83,20 @@ public final class GuiyuDomainCompat {
 	 */
 	public static final String PALETTE_ID = "shenyu";
 
+	/**
+	 * 鬼母灰白域调色板在 guiyu 里的 id（1.20.71）。
+	 *
+	 * <p>不走内置 {@code gray}（index 4，配色为暗灰：skyTop 0.05 近黑、tint 0.55，展开前段发黑），
+	 * 而是用 guiyu 公开 API {@code registerColor} 注册一套<b>白雾模式（mode = 1）+ 灰白配色</b>的
+	 * 调色板：guiyu 原生 {@code RedGhostDomainRenderHandler} 按快照颜色号取
+	 * {@code DomainPalette.of(色号)}，用 ghost_domain 着色器的白雾分支画灰白域（灰白天空 / 灰白雾 /
+	 * 灰白域膜 + guiyu 自己的展开 / 收起动画）。必须在服务端和客户端都注册（注册顺序一致）。
+	 */
+	public static final String PALETTE_GUIMU = "guimu_gray";
+
+	/** guiyu 调色板 {@code Entry.mode}：白雾（= shader 的 {@code U_FogMode = 1}，与内置 fog 同款）。 */
+	public static final float MODE_FOG = 1.0f;
+
 	/** 重登 / 换存档后补写层数的间隔（tick）。 */
 	private static final int SYNC_INTERVAL = 20;
 
@@ -93,9 +107,7 @@ public final class GuiyuDomainCompat {
 	// --- 公开 API 没有等价入口的内部能力：单独反射，缺一个不影响别的 ---
 	private static Method openerLevelMethod;
 	private static Method outlineSetMethod;
-	private static Method newDomainMethod;
 	private static boolean outlineTried;
-	private static boolean newDomainTried;
 
 	// --- 域层数表（guiyu 内部仍在用；公开 API 没有整数层写入口）---
 	private static boolean layerTableTried;
@@ -107,6 +119,9 @@ public final class GuiyuDomainCompat {
 
 	private static boolean paletteTried;
 	private static int paletteIndex = -1;
+
+	private static boolean guimuPaletteTried;
+	private static int guimuPaletteIndex = -1;
 
 	/** 鬼相域的来源标记刷新时间；guiyu 的 SourceOverride 有效期 120 秒。 */
 	private static final long SOURCE_REFRESH_MS = 60_000L;
@@ -120,6 +135,9 @@ public final class GuiyuDomainCompat {
 		// 调色板必须在任何一帧快照之前注册：服务端算颜色号、客户端按号取色，
 		// 两边都靠这个「注册顺序」对齐。
 		ensurePalette();
+		// 1.20.71：鬼母灰白域调色板（白雾模式 + 灰白配色），紧跟在 shenyu 之后注册，
+		// 同样依赖「两端注册顺序一致」；guiyu 原生渲染器按快照色号取它来画灰白域。
+		ensureGuimuPalette();
 		ServerTickEvents.END_SERVER_TICK.register(GuiyuDomainCompat::tick);
 		// 神域配色是服务端按 UUID 钉的：玩家下线时清掉，避免换人 / 退位后
 		// 这位玩家下次开本体鬼域还带着 shenyu 的金色。
@@ -255,12 +273,15 @@ public final class GuiyuDomainCompat {
 		if (player == null || !available()) {
 			return;
 		}
-		int wanted = Math.max(1, Math.min(9, level));
+		// 1.20.71：guiyu 的域级上限就是 8（GhostDomainTier.MAX_LEVEL），9 层写进去只会被夹回 8 → 域级 7.0，
+		// 所以这里按 1~8 夹紧，不再允许 9。
+		int wanted = Math.max(1, Math.min(8, level));
 		try {
 			java.util.Map<UUID, Integer> layers = layerTable();
 			if (layers == null) {
 				// 未来版本可能删了这张表：退回公开 API，至少让 guiyu 知道我们想要的层数
 				GuiyuDomainApiBridge.setPlayerLevel(player, wanted);
+				GuiyuDomainApiBridge.setPlayerAdversarial(player.getUuid(), wanted);
 				return;
 			}
 			int opener = openerLevel(player);
@@ -269,7 +290,11 @@ public final class GuiyuDomainCompat {
 			//   wanted + 1 - (1/9)×(opener-1)，opener 为 0 时按 1 算
 			// 经 guiyu 的「-1 + (1/9)×(opener-1)」正好落回 wanted。
 			int openerSlot = Math.max(1, Math.min(10, opener));
-			setExplicitLevel(player.getUuid(), wanted + 1.0f - OPENER_STEP * (openerSlot - 1));
+			setExplicitLevel(player.getUuid(), resolveExplicit(wanted, openerSlot));
+			// 1.20.71：对抗度 = 域级。guiyu 对「鬼眼域」玩家 playerAr = 层数（= domainLevelOf），
+			// 对非鬼眼玩家默认 playerAr = 显式等级 - 2 —— 这会让我们的域凭空低 2 级对抗度，
+			// 被同层甚至更低层的鬼眼域用 scale() 判定成「压制」。这里对齐成「对抗度 = 域级」。
+			GuiyuDomainApiBridge.setPlayerAdversarial(player.getUuid(), wanted);
 			layers.put(player.getUuid(), wanted);
 		} catch (Throwable t) {
 			// 单次失败不刷屏：API 在就说明版本对得上，失败多半是玩家已经下线
@@ -295,7 +320,9 @@ public final class GuiyuDomainCompat {
 		try {
 			int opener = openerLevel(player);
 			int openerSlot = Math.max(1, Math.min(10, opener));
-			setExplicitLevel(player.getUuid(), wanted + 1.0f - OPENER_STEP * (openerSlot - 1));
+			setExplicitLevel(player.getUuid(), resolveExplicit(wanted, openerSlot));
+			// 1.20.71：对抗度与域级对齐（见 setPlayerLevel 注释），不再被同层 / 更低层的域 scale() 压成 0
+			GuiyuDomainApiBridge.setPlayerAdversarial(player.getUuid(), wanted);
 			java.util.Map<UUID, Integer> layers = layerTable();
 			if (layers != null) {
 				// 设计 §三：整数层按 5 兜底，5.5 向下取整为 5（Math.round 会得 6）
@@ -304,6 +331,23 @@ public final class GuiyuDomainCompat {
 		} catch (Throwable t) {
 			// 同 setPlayerLevel：单次失败不刷屏
 		}
+	}
+
+	/**
+	 * 按开域鬼等级反算要写进 guiyu 的显式等级（1.20.71 修正版）。
+	 *
+	 * <p>guiyu 的 {@code GhostDomainTier.explicitLevel()} 会把显式等级<b>夹到 8.0</b>，
+	 * 所以旧实现给神域 8 层写 9.0 实际被读成 8.0 → {@code domainLevelOf} 算出来是
+	 * {@code 8 - 1 + (opener-1)/9 = 7.0}（整整低一层）。撞上夹紧（只有「8 层且开域鬼
+	 * 不是 10 级」）时改写 0：guiyu 的 {@code domainLevelOf} 见到显式等级 ≤0 会退回
+	 * {@code layerOf()}，直接读整数层表里的 8。
+	 */
+	private static float resolveExplicit(float wanted, int openerSlot) {
+		float explicit = wanted + 1.0f - OPENER_STEP * (openerSlot - 1);
+		if (explicit > 8.0f + 1.0e-4f) {
+			return Math.abs(wanted - 8.0f) < 1.0e-4f ? 0.0f : 8.0f;
+		}
+		return explicit;
 	}
 
 	/**
@@ -401,6 +445,8 @@ public final class GuiyuDomainCompat {
 		}
 		try {
 			GuiyuDomainApiBridge.clearPlayerLevel(player);
+			// 1.20.71：对抗度也一起清，免得残留的「对抗度 = 旧域级」影响玩家之后开的本体鬼域
+			GuiyuDomainApiBridge.clearPlayerAdversarial(player.getUuid());
 			java.util.Map<UUID, Integer> layers = layerTable();
 			if (layers != null) {
 				layers.put(player.getUuid(), 1);
@@ -537,7 +583,8 @@ public final class GuiyuDomainCompat {
 		if (player == null || colorId == null || !available()) {
 			return false;
 		}
-			if (paletteIndex < 0) {
+		// 1.20.71：神域调色板（shenyu）或鬼母灰白域调色板（guimu_gray）任一已注册即可写色号
+		if (paletteIndex < 0 && guimuPaletteIndex < 0) {
 			return false;
 		}
 		try {
@@ -619,11 +666,145 @@ public final class GuiyuDomainCompat {
 	}
 
 	// ------------------------------------------------------------------
-	// 神域调色板
+	// 本模组厉鬼实体的鬼域等级（1.20.70）
 	// ------------------------------------------------------------------
 
 	/**
+	 * 已写过 guiyu 实体等级表的记录（UUID → 等级），只用于「首次 / 变化时」打一条日志。
+	 * guiyu 的 {@code GhostDomainTier.LEVELS} 是纯内存表，实体重载后会由 20 tick 兜底再写回。
+	 */
+	private static final java.util.Map<UUID, Float> LOGGED_ENTITY_TIERS = new java.util.concurrent.ConcurrentHashMap<>();
+
+	/**
+	 * 把本模组一只厉鬼实体的鬼域等级写进 guiyu（1.20.70）。
+	 *
+	 * <p>guiyu 0.9 的 {@code GhostDomainTier.levelOf} 只读自己的 {@code LEVELS} 表：
+	 * 表里没有条目的实体一律按默认 3.0 / 对抗 1.0 处理，<b>不会</b>去读 smfs 实体的
+	 * {@code ghostDomainLevel}。所以本模组的无闻 / 无视 / 张和 / 鬼相必须由这里显式写入。
+	 * 无鬼域的鬼（{@code ghostDomainLevel <= 0}）不写，保持 guiyu 资格门之外。
+	 *
+	 * <p>调用时机：实体服务端 tick 每 20 tick 一次 + 出生当帧（{@code age == 0}），
+	 * 这样重登 / 区块重载后 guiyu 内存表丢了也能自动补回。同值不重复打日志。
+	 */
+	public static void syncGhostEntityTier(net.minecraft.entity.Entity entity, int level) {
+		if (entity == null || entity.getWorld() == null || entity.getWorld().isClient() || level <= 0) {
+			return;
+		}
+		Float prev = LOGGED_ENTITY_TIERS.put(entity.getUuid(), (float) level);
+		if (prev == null || prev != (float) level) {
+			ExistenceOrNothingness.LOGGER.info(
+					"[{}] 厉鬼鬼域等级已接入 guiyu：{}（{}）等级 {}",
+					ExistenceOrNothingness.MOD_ID,
+					entity.getName().getString(), entity.getClass().getSimpleName(), level);
+		}
+		setEntityTier(entity.getUuid(), level);
+	}
+
+	/** 厉鬼实体被移除 / 卸载 / 死亡：把 guiyu 里的实体等级清掉，避免残留 UUID。 */
+	public static void clearGhostEntityTier(net.minecraft.entity.Entity entity) {
+		if (entity == null || (entity.getWorld() != null && entity.getWorld().isClient())) {
+			return;
+		}
+		LOGGED_ENTITY_TIERS.remove(entity.getUuid());
+		clearEntityTier(entity.getUuid());
+	}
+
+	// ------------------------------------------------------------------
+	// 神域调色板
+	// ------------------------------------------------------------------
+
+	/** 占位调色板的 id 前缀：只为把 shenyu 挤到 guiyu 的「黑域渲染器」槽位上。 */
+	private static final String PAD_PALETTE_PREFIX = "eon_palette_pad_";
+	/** 旧版（8 槽）guiyu 的 COLOR_RENDERERS 下标：0 红 1 金 2 绿 3 蓝 4 灰 5 紫 <b>6 黑</b> 7 青。 */
+	private static final int BLACK_RENDERER_SLOT_FALLBACK = 6;
+	/** 旧版（8 槽）guiyu 的渲染器槽数。新版 0.9.0 为 10 槽（多了雾 / 烟）。 */
+	private static final int RENDERER_SLOTS_FALLBACK = 8;
+
+	// 1.20.61：槽数 / 黑槽下标按运行期 guiyu 的 COLOR_RENDERERS / COLOR_NAMES 动态解析（缺失回落旧 8 槽）。
+	// 仍保留「垫占位 → shenyu 落到黑槽」的逻辑：它是 guiyu 逻辑兼容的一部分（开域计时 / 快照颜色号对齐），
+	// 只是不再决定我们画不画。
+	private static boolean slotsTried;
+	private static int rendererSlots = RENDERER_SLOTS_FALLBACK;
+	private static int blackSlot = BLACK_RENDERER_SLOT_FALLBACK;
+
+	/** 已经垫了几个占位调色板（诊断用）。 */
+	private static int padPaletteCount;
+	/** shenyu 是不是成功落到了黑域槽位（% slots == blackSlot）。 */
+	private static boolean paletteAligned;
+
+	private static void resolveSlots() {
+		if (slotsTried) {
+			return;
+		}
+		slotsTried = true;
+		try {
+			Class<?> handler = Class.forName("com.bai.guiyu.patch.client.render.RedGhostDomainRenderHandler");
+			int slots = -1;
+			int black = -1;
+			try {
+				java.lang.reflect.Field namesF = handler.getDeclaredField("COLOR_NAMES");
+				namesF.setAccessible(true);
+				Object names = namesF.get(null);
+				if (names instanceof String[]) {
+					String[] arr = (String[]) names;
+					slots = arr.length;
+					for (int i = 0; i < arr.length; i++) {
+						if ("black".equalsIgnoreCase(arr[i])) {
+							black = i;
+							break;
+						}
+					}
+				}
+			} catch (Throwable ignored) {
+				// 旧版没有 COLOR_NAMES：看 COLOR_RENDERERS
+			}
+			try {
+				java.lang.reflect.Field rendF = handler.getDeclaredField("COLOR_RENDERERS");
+				rendF.setAccessible(true);
+				Object rend = rendF.get(null);
+				if (rend instanceof Object[]) {
+					Object[] arr = (Object[]) rend;
+					if (slots <= 0) {
+						slots = arr.length;
+					}
+					if (black < 0) {
+						for (int i = 0; i < arr.length; i++) {
+							if (arr[i] != null && arr[i].getClass().getSimpleName().toLowerCase(java.util.Locale.ROOT).contains("black")) {
+								black = i;
+								break;
+							}
+						}
+					}
+				}
+			} catch (Throwable ignored) {
+				// 反射不到：回落旧 8 槽
+			}
+			if (slots > 0) {
+				rendererSlots = slots;
+			}
+			if (black >= 0 && black < rendererSlots) {
+				blackSlot = black;
+			}
+		} catch (Throwable ignored) {
+			// 没有 guiyu 的类：保留旧 8 槽默认值
+		}
+	}
+
+	/**
 	 * 注册「黑底金边」的神域调色板，返回 guiyu 分配给它的颜色号。
+	 *
+	 * <h3>为什么前面要垫占位调色板</h3>
+	 * guiyu 0.9 的 {@code DomainMeshRenderer} / {@code RedGhostDomainRenderHandler.meshOpeningTime}
+	 * 按 {@code COLOR_RENDERERS[Math.floorMod(colorIndex, COLOR_RENDERERS.length)]} 取渲染器。
+	 * 神身上挂的是 {@code black_ghost_domain}（第 8 层），客户端只会点着 {@code BlackGhostDomainRenderer}；
+	 * 所以注册 shenyu 之前先垫若干个「占位调色板」（唯一 id、复用 shenyu 配色），
+	 * 垫到「下一个号 % 槽数 == 黑槽」时再注册 shenyu，让它与黑域渲染器对齐。
+	 *
+	 * <p><b>1.20.61 起</b>：槽数不再硬编码 8 —— guiyu 0.9.0 的 COLOR_RENDERERS 实际是 10 槽
+	 * （多了雾 / 烟），旧的写死 8 会让 shenyu 落到 {@code floorMod(14, 10) = 4} 的「灰」槽。
+	 * 现在运行期反射 {@code COLOR_RENDERERS.length / COLOR_NAMES}（旧版无此字段回落 8），动态对齐。
+	 * 对齐只是逻辑兼容的一部分（快照颜色号 / guiyu 自身逻辑不闪不飘）；画面已由本模组自绘，
+	 * 不对齐也不会导致神域不画。
 	 *
 	 * @return 颜色号；没装 / 注册失败返回 -1（调用方按黑域兜底）
 	 */
@@ -636,29 +817,40 @@ public final class GuiyuDomainCompat {
 			return -1;
 		}
 		try {
-			paletteIndex = GuiyuDomainApiBridge.registerPalette(
-					PALETTE_ID,
-					// 调色板分两层看：底色（tint / sky / wall / bloom / flame）决定「整座域有多黑」，
-					// 金边（edge / scan / scanBoost）只负责域界与掠射高光。
-					//
-					// 上一版 tint 给到 0.80（照抄「暗金」的直觉），实际着色器里
-					// world = tint × shade × 0.88，整片地形都被染成金色，域里看什么都金。
-					// 这一版把底色压到 ~40%，金只留在边沿：
-					//   底色 0.34 → 地形 ≈ 0.18~0.25（深琥珀，接近黑）
-					//   金边 1.00 → 只在掠射角和域界上出现，不再铺满屏。
-					// 还想更黑就继续压 tint（0.34 → 0.20 → 0.12），别动 edge/scan。
-					rgb(0.34f, 0.245f, 0.080f),  // tint：暗金底（原来 0.80/0.58/0.18）
-					rgb(0.008f, 0.006f, 0.003f), // skyTop：天顶近黑
-					rgb(0.028f, 0.019f, 0.006f), // skyBottom：地平线只透一点暖
-					rgb(1.00f, 0.72f, 0.19f),    // edge：金边（掠射高光）
-					rgb(0.34f, 0.235f, 0.060f),  // wall：金墙（原来 0.95/0.68/0.20）
-					rgb(0.85f, 0.60f, 0.16f),    // scan：域界扫描线
-					rgb(1.15f, 0.82f, 0.20f),    // scanBoost：贴在墙上的扫描光
-					rgb(0.42f, 0.29f, 0.070f),   // bloom：域界外的宽光晕
-					rgb(0.55f, 0.36f, 0.070f));  // flame：贴地火舌
-			ExistenceOrNothingness.LOGGER.info(
-					"[{}] 神域调色板已注册：id={} 颜色号={}",
-					ExistenceOrNothingness.MOD_ID, PALETTE_ID, paletteIndex);
+			resolveSlots();
+			int slots = Math.max(1, rendererSlots);
+			int black = blackSlot;
+			int pads = 0;
+			int lastPad = -1;
+			for (int i = 0; i < slots; i++) {
+				lastPad = registerShenyuPalette(PAD_PALETTE_PREFIX + i);
+				if (lastPad < 0) {
+					break;
+				}
+				pads++;
+				// 下一个号就是 shenyu 将要拿到的号：它在黑域槽位就停
+				if (Math.floorMod(lastPad + 1, slots) == black) {
+					break;
+				}
+			}
+			paletteIndex = registerShenyuPalette(PALETTE_ID);
+			padPaletteCount = pads;
+			paletteAligned = paletteIndex >= 0 && Math.floorMod(paletteIndex, slots) == black;
+			if (paletteAligned) {
+				ExistenceOrNothingness.LOGGER.info(
+						"[{}] 神域调色板已注册：id={} 颜色号={}（%{}={} → 黑域渲染器槽位 {}，与黑域对齐）；"
+								+ "前置占位调色板 {} 个（{}{}..{}）",
+						ExistenceOrNothingness.MOD_ID, PALETTE_ID, paletteIndex, slots,
+						Math.floorMod(paletteIndex, slots), black,
+						padPaletteCount, PAD_PALETTE_PREFIX, 0, padPaletteCount - 1);
+			} else {
+				ExistenceOrNothingness.LOGGER.warn(
+						"[{}] 神域调色板已注册：id={} 颜色号={}（%{}={}）—— 没能垫到黑域渲染器槽位 {}"
+								+ "（垫了 {} 个，最后一个占位号 {}）；不崩，画面由本模组自绘不依赖此槽位",
+						ExistenceOrNothingness.MOD_ID, PALETTE_ID, paletteIndex, slots,
+						paletteIndex < 0 ? -1 : Math.floorMod(paletteIndex, slots),
+						black, padPaletteCount, lastPad);
+			}
 		} catch (Throwable t) {
 			paletteIndex = -1;
 			ExistenceOrNothingness.LOGGER.warn(
@@ -668,16 +860,27 @@ public final class GuiyuDomainCompat {
 	}
 
 	/**
-	 * 旧版 guiyu 的客户端快照补色入口。
+	 * 用「黑底金边」的同一套配色注册一个调色板 id，返回 guiyu 分配的颜色号。
 	 *
-	 * <p>0.9 起服务端 {@code setPlayerDomainColor} 已经把 shenyu 颜色号写进快照，
-	 * 客户端不再需要改 {@code GhostDomainSyncClient.cache}。本方法保留为空实现，
-	 * 只为兼容旧调用点；旧版 guiyu 的随身域会继续使用本体黑域配色。
-	 *
-	 * @return 恒为 false（不再改写客户端缓存）
+	 * <p>调色板分两层看：底色（tint / sky / wall / bloom / flame）决定「整座域有多黑」，
+	 * 金边（edge / scan / scanBoost）只负责域界与掠射高光。
+	 * 之前 tint 给到 0.80 时整片地形都被染成金色；现在把底色压到 ~40%，金只留在边沿：
+	 *   底色 0.34 → 地形 ≈ 0.18~0.25（深琥珀，接近黑）
+	 *   金边 1.00 → 只在掠射角和域界上出现，不再铺满屏。
+	 * 还想更黑就继续压 tint（0.34 → 0.20 → 0.12），别动 edge/scan。
 	 */
-	public static boolean repaintGodDomain(UUID godId) {
-		return false;
+	private static int registerShenyuPalette(String id) {
+		return GuiyuDomainApiBridge.registerPalette(
+				id,
+				rgb(0.34f, 0.245f, 0.080f),  // tint：暗金底
+				rgb(0.008f, 0.006f, 0.003f), // skyTop：天顶近黑
+				rgb(0.028f, 0.019f, 0.006f), // skyBottom：地平线只透一点暖
+				rgb(1.00f, 0.72f, 0.19f),    // edge：金边（掠射高光）
+				rgb(0.34f, 0.235f, 0.060f),  // wall：金墙
+				rgb(0.85f, 0.60f, 0.16f),    // scan：域界扫描线
+				rgb(1.15f, 0.82f, 0.20f),    // scanBoost：贴在墙上的扫描光
+				rgb(0.42f, 0.29f, 0.070f),   // bloom：域界外的宽光晕
+				rgb(0.55f, 0.36f, 0.070f));  // flame：贴地火舌
 	}
 
 	/** 已经在 guiyu 里拿到的神域颜色号；-1 = 没有专属调色板。 */
@@ -685,45 +888,72 @@ public final class GuiyuDomainCompat {
 		return paletteIndex;
 	}
 
-	private static float[] rgb(float r, float g, float b) {
-		return new float[]{r, g, b};
-	}
-
-	// ------------------------------------------------------------------
-	// 「新鬼域」渲染开关（客户端）
-	// ------------------------------------------------------------------
-
-	/** 客户端有没有打开 guiyu 的「新鬼域」渲染。服务端恒为 false。 */
-	public static boolean newDomainRendering() {
-		if (!newDomainTried) {
-			newDomainTried = true;
-			try {
-				newDomainMethod = Class.forName("com.bai.guiyu.patch.client.render.GhostDomainConfig")
-						.getMethod("isNewDomainEnabled");
-			} catch (Throwable ignored) {
-				newDomainMethod = null;
-			}
+	/**
+	 * 注册鬼母灰白域调色板（1.20.71）：guiyu 公开 API {@code registerColor}，
+	 * 白雾模式（mode = 1）+ 灰白配色（与 guiyu 内置 {@code fog} 同构，略更中性、略亮）。
+	 *
+	 * <p>为什么用「白雾模式 + 新 id」而不是内置 {@code gray}（index 4）：
+	 * <ul>
+	 *   <li>内置 {@code gray} 的配色是暗灰（skyTop (0.05,0.05,0.05)、tint 0.55）→ 展开前段发黑，
+	 *       正是用户否掉的「黑色鬼域」；它的 {@code GrayGhostDomainRenderer} 还带「暗色开局 → 蓝夜空 → 灰白」曲线；</li>
+	 *   <li>白雾模式（{@code U_FogMode = 1}）是 guiyu 自己「鬼雾 / 白雾」鬼域的渲染分支：
+	 *       天空 = {@code mix(U_SkyBottom, U_SkyTop, uv)} 整块雾化、域内 = 灰白雾团（按视线弦长积光学厚度）、
+	 *       展开 = {@code smoothstep(0, 1, U_GameTime)} 淡入 + 主半径 0→5 生长、收起 = 1.2s 收拢；
+	 *       全部由 guiyu 原生 {@code RedGhostDomainRenderHandler} → {@code ghost_domain} 着色器完成；</li>
+	 *   <li>新 id 的颜色号 ≥ COLOR_RENDERERS.length（10），guiyu 那边 {@code renderer = null}，
+	 *       开域计时走 {@code otherGameTime(域主)}（快照到达起 0→5 秒，按 domainOpenSpeed），
+	 *       关域走 {@code closeStartGameTime × (1 - goneAge / closeSeconds)} 回落。</li>
+	 * </ul>
+	 *
+	 * @return guiyu 分配的颜色号；没装 guiyu / 注册失败返回 -1
+	 */
+	public static int ensureGuimuPalette() {
+		if (guimuPaletteTried) {
+			return guimuPaletteIndex;
 		}
-		if (newDomainMethod == null) {
-			return false;
+		guimuPaletteTried = true;
+		if (!available()) {
+			return -1;
 		}
 		try {
-			return Boolean.TRUE.equals(newDomainMethod.invoke(null));
-		} catch (Throwable ignored) {
-			return false;
+			guimuPaletteIndex = GuiyuDomainApiBridge.registerPalette(
+					PALETTE_GUIMU,
+					rgb(0.93f, 0.94f, 0.96f),  // tint：灰白（域内雾 / 膜主色）
+					rgb(0.80f, 0.81f, 0.83f),  // skyTop：天顶灰白
+					rgb(0.62f, 0.63f, 0.66f),  // skyBottom：地平线灰白
+					rgb(0.95f, 0.96f, 0.98f),  // edge：域界亮边
+					rgb(0.40f, 0.41f, 0.43f),  // wall：域壁（白雾模式不画墙，仅作兜底）
+					rgb(0.12f, 0.12f, 0.13f),  // scan：域界扫描线
+					rgb(0.16f, 0.16f, 0.18f),  // scanBoost：贴墙扫描光
+					rgb(0.12f, 0.12f, 0.14f),  // bloom：域界外光晕
+					rgb(0.09f, 0.09f, 0.10f),  // flame：贴地火舌
+					MODE_FOG);
+			if (guimuPaletteIndex >= 0) {
+				ExistenceOrNothingness.LOGGER.info(
+						"[{}] 鬼母灰白域调色板已注册：id={} 颜色号={}（mode={} 白雾 + 灰白配色；"
+								+ "guiyu 原生渲染器按此色号绘制）",
+						ExistenceOrNothingness.MOD_ID, PALETTE_GUIMU, guimuPaletteIndex, MODE_FOG);
+			} else {
+				ExistenceOrNothingness.LOGGER.warn(
+						"[{}] 鬼母灰白域调色板注册失败（registerColor 返回 -1）：鬼母域将回落 guiyu 内置灰槽配色",
+						ExistenceOrNothingness.MOD_ID);
+			}
+		} catch (Throwable t) {
+			guimuPaletteIndex = -1;
+			ExistenceOrNothingness.LOGGER.warn(
+					"[{}] 鬼母灰白域调色板注册失败：鬼母域将回落 guiyu 内置灰槽配色",
+					ExistenceOrNothingness.MOD_ID, t);
 		}
+		return guimuPaletteIndex;
 	}
 
-	/**
-	 * 神域画面是不是<b>整座</b>交给 guiyu 画。
-	 *
-	 * <p>只有「装了 guiyu + 客户端开了新鬼域」两条都成立才算：这时候
-	 * 随身域（玩家域）的球壳 / 地面环 / 压黑 / 域界环都不该再由我们画，
-	 * 否则同一座域会被画两遍。信标域（锚实体）不在此列 —— guiyu 的新鬼域
-	 * 网格渲染会跳过「非玩家、非摆放」的域源，锚实体只剩雾墙，所以外壳仍由我们补。
-	 */
-	public static boolean delegatesRendering() {
-		return available() && newDomainRendering();
+	/** 鬼母灰白域调色板的颜色号；-1 = 没注册上（回落内置 gray）。 */
+	public static int guimuPaletteIndex() {
+		return guimuPaletteIndex;
+	}
+
+	private static float[] rgb(float r, float g, float b) {
+		return new float[]{r, g, b};
 	}
 
 	/**
@@ -740,6 +970,75 @@ public final class GuiyuDomainCompat {
 			return GuiyuDomainClientBridge.hasPlayerDomainSnapshot(owner);
 		} catch (Throwable ignored) {
 			// 客户端 API 改名 / 掉线：当作没有，画面自己兜底
+			return false;
+		}
+	}
+
+	/**
+	 * 客户端防双画：把 shenyu 色号的 guiyu 客户端域快照从它的渲染缓存里摘掉。
+	 *
+	 * <p>画面已经全部由本模组自绘（{@link he.client.domain.GodDomainVfx}），guiyu 的客户端
+	 * 快照只剩「会不会再画一遍」这一个副作用，所以每 tick 调一次。guiyu 服务端的逻辑
+	 * （真鬼域 / 冲突 / 压制 / 层数）一点都不受影响；其它玩家的鬼域（其它颜色号）也不受影响。
+	 *
+	 * @param colorIndex shenyu 调色板颜色号（&lt;0 忽略）
+	 * @return 本次摘掉的快照条数
+	 */
+	public static int suppressClientRenderedSnapshots(int colorIndex) {
+		if (!available() || colorIndex < 0) {
+			return 0;
+		}
+		try {
+			return GuiyuDomainClientBridge.suppressRenderedSnapshots(colorIndex);
+		} catch (Throwable ignored) {
+			return 0;
+		}
+	}
+
+	/**
+	 * 客户端防双画（第二处）：把 guiyu 的黑域渲染器 {@code BlackGhostDomainRenderer.INSTANCE}
+	 * 的 active 清掉。
+	 *
+	 * <p>神域挂在黑域第 8 层，神身上带着 {@code black_ghost_domain} 效果；guiyu 客户端每帧
+	 * （{@code WorldRenderEvents.START}）看到这个效果就会 start 黑域渲染器，然后在没有黑域快照时
+	 * 走 legacy 分支（{@code player.hasStatusEffect(mainEffect)}）给神自己画一张黑域遗产膜
+	 * —— 整屏压灰 / 压暗，把自绘神域盖掉。自绘接管后这张膜必须关掉：
+	 * 在 {@code AFTER_SETUP}（严序晚于 guiyu 的 START 监听）调用本方法即可让同一帧的
+	 * {@code renderBlockDomain} 对黑槽整块跳过。其它真有黑域的玩家有快照（color == 6）走快照分支，不受影响。
+	 *
+	 * @return true = 已清（或反射不可用）
+	 */
+	public static boolean suppressClientBlackDomainRenderer() {
+		if (!available()) {
+			return true;
+		}
+		try {
+			return GuiyuDomainClientBridge.suppressBlackDomainRenderer();
+		} catch (Throwable ignored) {
+			return true;
+		}
+	}
+
+	/** 这座玩家域快照的颜色档位（没有快照返回 -1）。 */
+	public static int playerDomainColor(UUID owner) {
+		if (owner == null || !available()) {
+			return -1;
+		}
+		try {
+			return GuiyuDomainClientBridge.playerDomainColor(owner);
+		} catch (Throwable ignored) {
+			return -1;
+		}
+	}
+
+	/** 这座玩家域在 guiyu 客户端有没有可解析的形状（圆形算没有）。 */
+	public static boolean playerDomainHasShape(UUID owner) {
+		if (owner == null || !available()) {
+			return false;
+		}
+		try {
+			return GuiyuDomainClientBridge.playerDomainHasShape(owner);
+		} catch (Throwable ignored) {
 			return false;
 		}
 	}
@@ -766,12 +1065,6 @@ public final class GuiyuDomainCompat {
 			return LEVEL_SINGLE;
 		}
 		return 0;
-	}
-
-	/** 无闻 / 无视鬼域现在是不是该按「双鬼 4 层」算。 */
-	public static boolean bothTamed(PlayerEntity player) {
-		return hasTamed(player, ExistenceOrNothingness.WUWEN_GHOST)
-				&& hasTamed(player, ExistenceOrNothingness.WUSHI_GHOST);
 	}
 
 	private static boolean hasTamed(PlayerEntity player, String ghostType) {
@@ -805,6 +1098,166 @@ public final class GuiyuDomainCompat {
 		}
 	}
 
+	// ------------------------------------------------------------------
+	// 1.20.71：域级 / 对抗度 / 压制 审计（只读 guiyu 内部状态，打日志用）
+	// ------------------------------------------------------------------
+
+	private static Class<?> domainConflictClass() {
+		try {
+			return Class.forName("com.bai.guiyu.patch.feature.DomainConflict");
+		} catch (Throwable t) {
+			return null;
+		}
+	}
+
+	/** guiyu 实际算出来的域级 {@code DomainConflict.domainLevelOf(player)}。 */
+	public static float auditDomainLevel(PlayerEntity player) {
+		return invokeStaticFloat("com.bai.guiyu.patch.feature.DomainConflict",
+				"domainLevelOf", new Class<?>[]{PlayerEntity.class}, player);
+	}
+
+	/** guiyu 实际算出来的对抗度 {@code DomainConflict.playerAr(player)}。 */
+	public static float auditPlayerAr(PlayerEntity player) {
+		return invokeStaticFloat("com.bai.guiyu.patch.feature.DomainConflict",
+				"playerAr", new Class<?>[]{PlayerEntity.class}, player);
+	}
+
+	/** guiyu 实际算出来的整数层数 {@code DomainConflict.layerOf(player)}。 */
+	public static int auditLayer(PlayerEntity player) {
+		float v = invokeStaticFloat("com.bai.guiyu.patch.feature.DomainConflict",
+				"layerOf", new Class<?>[]{PlayerEntity.class}, player);
+		return v < 0f ? -1 : (int) v;
+	}
+
+	/** 开域鬼槽等级（guiyu 的 {@code openerGhostLevel}）。 */
+	public static int auditOpener(PlayerEntity player) {
+		return openerLevel(player);
+	}
+
+	/** guiyu 的压制系数 {@code DomainConflict.scaleForPlayer(world, player)}：0 = 被压制（会被强制关域）。 */
+	public static float auditScale(PlayerEntity player) {
+		if (player == null || !(player.getWorld() instanceof net.minecraft.server.world.ServerWorld world)) {
+			return -1f;
+		}
+		return invokeStaticFloat("com.bai.guiyu.patch.feature.DomainConflict",
+				"scaleForPlayer",
+				new Class<?>[]{net.minecraft.server.world.ServerWorld.class, PlayerEntity.class},
+				world, player);
+	}
+
+	/** 压制判定里「当前最强对手」一行摘要（domainLevel / adversarial / radius / dist）。 */
+	public static String auditOpponent(PlayerEntity player) {
+		if (player == null || !(player.getWorld() instanceof net.minecraft.server.world.ServerWorld world)) {
+			return "n/a";
+		}
+		try {
+			Class<?> c = domainConflictClass();
+			if (c == null) {
+				return "n/a";
+			}
+			Method m = c.getMethod("opponentForPlayer",
+					net.minecraft.server.world.ServerWorld.class, PlayerEntity.class);
+			Object opp = m.invoke(null, world, player);
+			if (opp == null) {
+				return "none";
+			}
+			Class<?> oc = opp.getClass();
+			float dl = ((Number) oc.getMethod("domainLevel").invoke(opp)).floatValue();
+			float adv = ((Number) oc.getMethod("adversarial").invoke(opp)).floatValue();
+			float r = ((Number) oc.getMethod("radius").invoke(opp)).floatValue();
+			double d = ((Number) oc.getMethod("distance").invoke(opp)).doubleValue();
+			return String.format(java.util.Locale.ROOT,
+					"{dl=%.2f,adv=%.2f,r=%.0f,dist=%.1f}", dl, adv, r, d);
+		} catch (Throwable t) {
+			return "err:" + t.getClass().getSimpleName();
+		}
+	}
+
+	/** 一行审计：guiyu 眼里的域级 / 对抗度 / 层数 / 来源 / 压制系数 / 最强对手。 */
+	public static String auditLine(PlayerEntity player) {
+		if (player == null) {
+			return "n/a";
+		}
+		boolean eye;
+		try {
+			eye = isGhostEyeSource(player);
+		} catch (Throwable t) {
+			eye = false;
+		}
+		return String.format(java.util.Locale.ROOT,
+				"dl=%.3f ar=%.3f layer=%d eye=%s opener=%d scale=%.0f opp=%s",
+				auditDomainLevel(player), auditPlayerAr(player), auditLayer(player),
+				eye, auditOpener(player), auditScale(player), auditOpponent(player));
+	}
+
+	/** 审计反射方法缓存：Class.forName + getMethod 一次性解析，失败缓存 null 避免每 20 tick 重扫。 */
+	private static final java.util.Map<String, java.lang.reflect.Method> AUDIT_METHOD_CACHE =
+			new java.util.HashMap<>();
+
+	private static float invokeStaticFloat(String className, String method,
+										 Class<?>[] params, Object... args) {
+		String key = className + "#" + method + "#" + java.util.Arrays.toString(params);
+		java.lang.reflect.Method methodRef;
+		if (!AUDIT_METHOD_CACHE.containsKey(key)) {
+			try {
+				Class<?> c = Class.forName(className);
+				methodRef = c.getMethod(method, params);
+			} catch (Throwable ignored) {
+				methodRef = null;
+			}
+			AUDIT_METHOD_CACHE.put(key, methodRef);
+		} else {
+			methodRef = AUDIT_METHOD_CACHE.get(key);
+		}
+		if (methodRef == null) {
+			return -1f;
+		}
+		try {
+			Object v = methodRef.invoke(null, args);
+			return v instanceof Number n ? n.floatValue() : -1f;
+		} catch (Throwable t) {
+			return -1f;
+		}
+	}
+
+	/** 每个玩家上一次的压制状态（true=被压制），用于只在变化时打日志。 */
+	private static final java.util.Map<UUID, Boolean> SUPPRESSED_STATE = new java.util.HashMap<>();
+
+	/**
+	 * 1.20.71 压制审计：每 20 tick 看一遍挂着鬼域效果的玩家，
+	 * guiyu 判定「被压制」（{@code scaleForPlayer <= 0}，下一帧就会被 forceCloseSuppressed）时打日志：
+	 * 自己的 dl/ar/layer/对手 dl/adv —— 用来核对「高等级域不被低级域压制」。
+	 */
+	private static void auditSuppression(MinecraftServer server) {
+		try {
+			for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
+				boolean active = player.hasStatusEffect(ModEffects.BLACK_GHOST_DOMAIN)
+						|| player.hasStatusEffect(ModEffects.RED_GHOST_DOMAIN)
+						|| player.hasStatusEffect(ModEffects.GRAY_GHOST_DOMAIN)
+						|| player.hasStatusEffect(ModEffects.GOLDEN_GHOST_DOMAIN);
+				Boolean prev = SUPPRESSED_STATE.get(player.getUuid());
+				if (!active) {
+					SUPPRESSED_STATE.remove(player.getUuid());
+					continue;
+				}
+				float scale = auditScale(player);
+				if (scale < 0f) {
+					continue;
+				}
+				boolean now = scale <= 0f;
+				if (prev == null || prev != now) {
+					SUPPRESSED_STATE.put(player.getUuid(), now);
+					ExistenceOrNothingness.LOGGER.info(
+							"[{}] DOMAIN-AUDIT {} 压制判定={} | {}",
+							ExistenceOrNothingness.MOD_ID, player.getName().getString(),
+							now ? "被压制(scale=0)" : "未被压制(scale=1)", auditLine(player));
+				}
+			}
+		} catch (Throwable ignored) {
+			// 审计永远不能影响主流程
+		}
+	}
+
 	private static void tick(MinecraftServer server) {
 		if (server == null || !available()) {
 			return;
@@ -817,11 +1270,13 @@ public final class GuiyuDomainCompat {
 			if (GodStore.isGod(player.getUuid())) {
 				continue;
 			}
-			// 只有挂着本体黑域（= 无闻 / 无视 / 鬼母域）的玩家才需要补层数
+			// 只有挂着本体黑域（= 无闻 / 无视）的玩家才需要补层数；
+			// 1.20.70 起鬼母灰白域走本体灰域效果 GRAY_GHOST_DOMAIN（见 GuimuDomain），不在这张黑域表里，
+			// 它的 5.5 浮点层数与灰槽钉色由 GuimuDomain.refresh 自己续。
 			if (!player.hasStatusEffect(ModEffects.BLACK_GHOST_DOMAIN)) {
 				continue;
 			}
-			// 鬼母域是 5.5 级，不能被下面的 2/4 层整数逻辑改写成无闻 / 无视层数
+			// 鬼母域若是旧版黑域底子残留（迁移前夕），不能被下面的 2/4 层整数逻辑改写
 			if (he.skill.GuimuDomain.isActive(player)) {
 				continue;
 			}
@@ -837,5 +1292,7 @@ public final class GuiyuDomainCompat {
 				setPlayerLevel(player, want);
 			}
 		}
+		// 1.20.71：压制审计（只读，变化时打一行）
+		auditSuppression(server);
 	}
 }

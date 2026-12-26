@@ -19,7 +19,8 @@ import java.util.UUID;
  *
  * <h2>白板红域</h2>
  * 没化相时按 K 张开鬼相自己的暗红鬼域，层数按 guiyu 鬼眼表
- * （最大灵异强度分档，最高 9 层）。
+ * （最大灵异强度分档，整体比鬼眼表低一层，最高 8 层；guiyu 域级上限就是 8）。
+ * 1.20.91：红域开着期间每秒对账一次 —— 最大灵异强度跨档时自动把层数刷新上去（不关域重开）。
  *
  * <h2>化相复制域</h2>
  * 化相成无视 / 无闻时，按 K 张开它们的黑色鬼域（2 / 4 层）。
@@ -65,7 +66,7 @@ public final class GuiXiangDomain {
 			return;
 		}
 		int level = GuiXiangState.redDomainLevel(player);
-		level = Math.max(1, Math.min(9, level));
+		level = Math.max(1, Math.min(8, level));
 		player.addStatusEffect(new StatusEffectInstance(
 				RED, Integer.MAX_VALUE, level - 1, false, false, true));
 		player.addStatusEffect(new StatusEffectInstance(
@@ -79,9 +80,10 @@ public final class GuiXiangDomain {
 		player.sendMessage(Text.translatable(
 						"msg." + ExistenceOrNothingness.MOD_ID + ".guixiang.red_domain", level)
 				.formatted(Formatting.DARK_RED), true);
-		ExistenceOrNothingness.LOGGER.info("[{}] {} 张开鬼相红域（第 {} 层，最大灵异强度 {}）",
+		ExistenceOrNothingness.LOGGER.info("[{}] {} 张开鬼相红域（第 {} 层，最大灵异强度 {}）| guiyu 等级核对 {}",
 				ExistenceOrNothingness.MOD_ID, player.getName().getString(), level,
-				Math.round(GuiXiangState.redDomainLevel(player) == level ? effectiveMaxSpirit(player) : 0));
+				Math.round(GuiXiangState.redDomainLevel(player) == level ? effectiveMaxSpirit(player) : 0),
+				GuiyuDomainCompat.auditLine(player));
 	}
 
 	public static void closeRed(ServerPlayerEntity player) {
@@ -174,6 +176,9 @@ public final class GuiXiangDomain {
 		if (isRedActive(player) || isCopiedActive(player)) {
 			// guiyu 的 SourceOverride 只保 120 秒，60 秒续一次。
 			GuiyuDomainCompat.refreshGuiXiangSource(player);
+			// 1.20.91：红域层数原来只在 openRed 瞬间算一次，域开着时最大灵异强度跨档不会刷新。
+			// 这里每秒对账一次，鬼相自己开的红域按当前最大灵异强度重算层数并同步到本体效果 + guiyu。
+			syncRedLevel(player);
 			return;
 		}
 		try {
@@ -184,6 +189,38 @@ public final class GuiXiangDomain {
 			// guiyu 不可用
 		}
 		GuiyuDomainCompat.clearPlayerSource(player);
+	}
+
+	/**
+	 * 1.20.91：红域开着期间的对账刷新。
+	 *
+	 * <p>只处理「鬼相自己开的」红域（{@link #RED_OPEN} 记账），本体 / 化相桥接 / 鬼眼自己开的红域不碰。
+	 * 最大灵异强度跨过下一档（{@link GuiXiangState#redDomainLevel}）时，重写
+	 * {@code RED_GHOST_DOMAIN} / {@code RED_GHOST_DOMAIN_TARGET} 的 amplifier 并同步 guiyu 层数，
+	 * 不关域重开（不触发关域动画 / 不丢其他域状态）。
+	 */
+	private static void syncRedLevel(ServerPlayerEntity player) {
+		if (player == null || !RED_OPEN.contains(player.getUuid()) || !isRedActive(player)) {
+			return;
+		}
+		int cur = redLevel(player);
+		int want = Math.max(1, Math.min(8, GuiXiangState.redDomainLevel(player)));
+		if (want == cur) {
+			return;
+		}
+		// 本体 StatusEffectInstance.upgrade 只升不降：先摘再挂，升 / 降都能落到目标层。
+		player.removeStatusEffect(RED);
+		player.removeStatusEffect(RED_TARGET);
+		player.addStatusEffect(new StatusEffectInstance(
+				RED, Integer.MAX_VALUE, want - 1, false, false, true));
+		player.addStatusEffect(new StatusEffectInstance(
+				RED_TARGET, Integer.MAX_VALUE, want - 1, false, false, true));
+		GuiyuDomainCompat.setPlayerLevel(player, want);
+		GuiyuDomainCompat.setGuiXiangSource(player);
+		ExistenceOrNothingness.LOGGER.info(
+				"[{}] {} 鬼相红域层数随最大灵异强度刷新：第 {} 层 → 第 {} 层（最大灵异强度 {}）| guiyu 等级核对 {}",
+				ExistenceOrNothingness.MOD_ID, player.getName().getString(), cur, want,
+				Math.round(effectiveMaxSpirit(player)), GuiyuDomainCompat.auditLine(player));
 	}
 
 	/**

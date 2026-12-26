@@ -232,7 +232,14 @@ public final class GuimuMemoryBase {
 
 	/** 进入自己的记忆地块。 */
 	public static boolean enter(ServerPlayerEntity player) {
-		if (player == null || !MemoryAccess.hasGuimu(player)) {
+		if (player == null) {
+			return false;
+		}
+		// 1.20.54：鬼母潜行袭击（记忆基地）仅限存在异类，直接 API 同样二次校验。
+		if (!MemoryAccess.requireExistenceAnomaly(player)) {
+			return false;
+		}
+		if (!MemoryAccess.hasGuimu(player)) {
 			return false;
 		}
 		try {

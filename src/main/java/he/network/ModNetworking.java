@@ -166,10 +166,6 @@ public final class ModNetworking {
 	public static final byte BELL_ACTION_CYCLE = 10;
 	/** 铃：记录巅峰（潜行 + 手持铃 + 鬼域技能二）。 */
 	public static final byte BELL_ACTION_RECORD = 11;
-	/** 铃：摇第五声（异类专属念头，右键铃触发）。 */
-	public static final byte BELL_ACTION_FIFTH = 12;
-	/** 轮盘直选念头：后面跟一个 BellMode 的序号。 */
-	public static final byte BELL_ACTION_SET_MODE = 13;
 	/** 铃：念头向后切（潜行 + 手持铃 + 鬼域技能三）。 */
 	public static final byte BELL_ACTION_CYCLE_BACK = 16;
 
@@ -193,10 +189,6 @@ public final class ModNetworking {
 	 */
 	public static final Identifier S2C_ECHO_TRACK =
 			new Identifier(ExistenceOrNothingness.MOD_ID, "s2c_echo_track");
-
-	/** C2S：请求打开鬼母记忆面板。 */
-	public static final Identifier C2S_MEMORY_OPEN =
-			new Identifier(ExistenceOrNothingness.MOD_ID, "c2s_memory_open");
 
 	/** C2S：从面板进入某人的某一段记忆（UUID + 段索引）。 */
 	public static final Identifier C2S_MEMORY_ENTER =
@@ -224,6 +216,28 @@ public final class ModNetworking {
 	/** S2C：记忆线列表（死亡时自动打开的选线界面）。 */
 	public static final Identifier S2C_MEMORY_LINE_LIST =
 			new Identifier(ExistenceOrNothingness.MOD_ID, "s2c_memory_line_list");
+
+	// ---------------- 鬼相 · 化相面板（1.20.55，仅存在异类） ----------------
+
+	/** C2S：请求打开鬼相·化相面板（无负载）。 */
+	public static final Identifier C2S_GUIXIANG_OPEN =
+			new Identifier(ExistenceOrNothingness.MOD_ID, "c2s_guixiang_open");
+
+	/** C2S：点选名册中的某一只厉鬼（String type，最长 64）。 */
+	public static final Identifier C2S_GUIXIANG_SELECT =
+			new Identifier(ExistenceOrNothingness.MOD_ID, "c2s_guixiang_select");
+
+	/** C2S：面板解除化相（无负载；仅存在异类，立即 end）。 */
+	public static final Identifier C2S_GUIXIANG_END =
+			new Identifier(ExistenceOrNothingness.MOD_ID, "c2s_guixiang_end");
+
+	/** C2S：面板「对准/手持目标化相」入口（无负载；走原 tryBegin 门槛）。 */
+	public static final Identifier C2S_GUIXIANG_TARGET =
+			new Identifier(ExistenceOrNothingness.MOD_ID, "c2s_guixiang_target");
+
+	/** S2C：鬼相·化相面板快照（当前化相状态 + 鬼相等级 + 持久化名册）。 */
+	public static final Identifier S2C_GUIXIANG_ROSTER =
+			new Identifier(ExistenceOrNothingness.MOD_ID, "s2c_guixiang_roster");
 
 	/** C2S：记忆线界面的动作（{@code byte action} + 可选 {@code VarInt 线序号}）。 */
 	public static final Identifier C2S_MEMORY_LINE_ACTION =
@@ -337,14 +351,8 @@ public final class ModNetworking {
 						return;
 					}
 					byte action = buf.readByte();
-					int mode = buf.isReadable() ? buf.readUnsignedByte() : -1;
 					server.execute(() -> {
-						if (action == BELL_ACTION_FIFTH) {
-							he.bell.FifthBell.trigger(player, player.getMainHandStack());
-						} else if (action == BELL_ACTION_SET_MODE) {
-							// 轮盘直选：序号就是 BellMode 的 ordinal
-							BellActions.setMode(player, mode);
-						} else if (action == BELL_ACTION_CYCLE) {
+						if (action == BELL_ACTION_CYCLE) {
 							// 潜行 + 手持铃 + 鬼域技能一：念头向前切。
 							// 旧版「潜行 + 铃键 = 记录巅峰」已改由技能二负责，这里不再混判。
 							BellActions.cycleMode(player);
@@ -359,10 +367,6 @@ public final class ModNetworking {
 						}
 					});
 				});
-
-		ServerPlayNetworking.registerGlobalReceiver(C2S_MEMORY_OPEN,
-				(server, player, handler, buf, sender) ->
-						server.execute(() -> he.skill.memory.MemoryUi.open(player)));
 
 		ServerPlayNetworking.registerGlobalReceiver(C2S_MEMORY_ENTER,
 				(server, player, handler, buf, sender) -> {
@@ -415,6 +419,34 @@ public final class ModNetworking {
 					final String targetName = target;
 					server.execute(() -> he.skill.memory.GuimuMemoryAccess.handleClientAction(player, action, targetName));
 				});
+
+		ServerPlayNetworking.registerGlobalReceiver(C2S_GUIXIANG_OPEN,
+				(server, player, handler, buf, sender) ->
+						server.execute(() -> he.skill.GuiXiangPanelUi.open(player)));
+
+		ServerPlayNetworking.registerGlobalReceiver(C2S_GUIXIANG_SELECT,
+				(server, player, handler, buf, sender) -> {
+					// 长度守卫 + 字符串上限：截断 / 畸形包直接丢弃
+					if (!buf.isReadable()) {
+						return;
+					}
+					String type;
+					try {
+						type = buf.readString(64);
+					} catch (Throwable throwable) {
+						return;
+					}
+					final String selected = type;
+					server.execute(() -> he.skill.GuiXiangPanelUi.handleSelect(player, selected));
+				});
+
+		ServerPlayNetworking.registerGlobalReceiver(C2S_GUIXIANG_END,
+				(server, player, handler, buf, sender) ->
+						server.execute(() -> he.skill.GuiXiangPanelUi.handleEnd(player)));
+
+		ServerPlayNetworking.registerGlobalReceiver(C2S_GUIXIANG_TARGET,
+				(server, player, handler, buf, sender) ->
+						server.execute(() -> he.skill.GuiXiangPanelUi.handleTarget(player)));
 	}
 
 	// ---------------- 服务端发包 ----------------
@@ -575,7 +607,7 @@ public final class ModNetworking {
 	 */
 	public static void sendGuiXiang(ServerPlayerEntity player, boolean active, String type,
 									int level, int remaining, boolean unmasked, int redLevel,
-									String hint, int revival, boolean main) {
+									String hint, int revival, boolean main, boolean existenceAnomaly) {
 		if (player == null) {
 			return;
 		}
@@ -589,6 +621,7 @@ public final class ModNetworking {
 		buf.writeString(hint == null ? "" : hint);
 		buf.writeVarInt(Math.max(0, revival));
 		buf.writeBoolean(main);
+		buf.writeBoolean(existenceAnomaly);
 		ServerPlayNetworking.send(player, S2C_GUIXIANG, buf);
 	}
 

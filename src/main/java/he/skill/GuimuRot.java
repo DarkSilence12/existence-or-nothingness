@@ -207,17 +207,6 @@ public final class GuimuRot {
 		}
 	}
 
-	/** 目标死亡 / 退出时立刻收回。 */
-	public static void release(LivingEntity target) {
-		if (target == null) {
-			return;
-		}
-		State state = STATES.get(target.getUuid());
-		if (state != null) {
-			restoreAndDrop(state);
-		}
-	}
-
 	/** 停服前清空（先还原再清）。 */
 	public static void clearAll() {
 		if (STATES.isEmpty()) {

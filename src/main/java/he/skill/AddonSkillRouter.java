@@ -39,14 +39,17 @@ public final class AddonSkillRouter {
 		}
 		// 鬼母的「潜行袭击」是记忆基地入口，不是 J 技能：
 		// 专用包放在技能锁 / 沉寂 / 引导之前，避免被技能 CD、随机封键或战斗中吞掉。
+		// 1.20.54：GuimuMemoryUi.open 内部先校验「存在异类」，非异类只给灰字提示且不产生任何副作用。
 		if (action == he.network.ModNetworking.ACTION_GUIMU_MEMORY) {
 			he.skill.memory.GuimuMemoryUi.open(player);
 			return;
 		}
 		// 旧客户端 / 兜底路径：潜行时仍发 ACTION_ATTACK 的鬼母，也按同一入口处理。
+		// 1.20.54：仅「存在异类」才把鬼母潜行 J 接管为记忆入口；非异类不吞按键，继续按普通 J 技能处理。
 		if (action == he.network.ModNetworking.ACTION_ATTACK
 				&& player.isSneaking()
-				&& ExistenceOrNothingness.GUIMU_GHOST.equals(mainGhostType(player))) {
+				&& ExistenceOrNothingness.GUIMU_GHOST.equals(mainGhostType(player))
+				&& he.skill.memory.MemoryAccess.isExistenceAnomaly(player)) {
 			he.skill.memory.GuimuMemoryUi.open(player);
 			return;
 		}
