@@ -234,9 +234,8 @@ public final class DomainServer {
 		if (!realDomain) {
 			realDomain = true;
 			ExistenceOrNothingness.LOGGER.info(
-					"[{}] 神域已注册为真正的鬼域：黑域第 {} 层，半径 {} | guiyu 等级核对 {}",
-					ExistenceOrNothingness.MOD_ID, GuiyuDomainCompat.LEVEL_GOD, radius,
-					GuiyuDomainCompat.auditLine(god));
+					"[{}] 神域已注册为真正的鬼域：黑域第 {} 层，半径 {}",
+					ExistenceOrNothingness.MOD_ID, GuiyuDomainCompat.LEVEL_GOD, radius);
 		}
 	}
 
@@ -347,51 +346,12 @@ public final class DomainServer {
 		realRadius = -1;
 	}
 
-	/**
-	 * 能合法挂上 {@code BLACK_GHOST_DOMAIN}（本体黑域）的鬼：smfs {@code GhostDomainManager}
-	 * 里 {@code addStatusEffect(BLACK_GHOST_DOMAIN)} 的五只（鬼差 / 方块鬼 / 食鬼 / 巧门鬼 / 村民鬼）。
-	 */
-	private static final List<String> BLACK_DOMAIN_GHOSTS = List.of(
-			"ghost_officer", "block_ghost", "food_ghost", "qiaomen_ghost", "villager_ghost");
-
-	/**
-	 * 玩家自己有没有「能合法产生黑域」的鬼（或正化相成这样的鬼）。
-	 *
-	 * <p>1.20.76：鬼相化相成任意黑域鬼（鬼差、方块鬼、食鬼、巧门鬼、村民鬼）按 K 开域时，本体
-	 * {@code enableXxxGhostDomain} 挂的同样是 {@code BLACK_GHOST_DOMAIN}，放大器 = 等级 - 1；
-	 * 化相等级 10 → 放大器 9，与神域第 8 层（放大器 7）一样满足 {@link #isGodDomainEffect}
-	 * 的判据，结果会被 {@link #purgeRealDomain} 当成「残留神域」每 tick 清掉
-	 * （日志「已清理 xx 身上残留的神域」）—— 化相后按 K 永远开不出目标鬼的鬼域。
-	 * 所以清残域之前先排除「玩家自己有黑域来源」：化相目标是黑域鬼，或真实驾驭着其中任意一只
-	 * （真实驾驭 8 级以上同样会被 {@link #isGodDomainEffect} 命中，一并豁免）。
-	 */
-	private static boolean hasOwnBlackDomainSource(ServerPlayerEntity player) {
-		if (player == null) {
-			return false;
-		}
-		try {
-			String xiangType = he.skill.GuiXiangState.activeType(player);
-			if (xiangType != null && BLACK_DOMAIN_GHOSTS.contains(xiangType)) {
-				return true;
-			}
-			for (String type : BLACK_DOMAIN_GHOSTS) {
-				if (he.skill.GuiXiangState.hasTamed(player, type)) {
-					return true;
-				}
-			}
-			return false;
-		} catch (Throwable ignored) {
-			return false;
-		}
-	}
-
 	private static void purgeRealDomain(MinecraftServer server) {
 		if (server == null) {
 			return;
 		}
 		for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
-			if (isGodDomainEffect(player) && GuiyuDomainCompat.addonLevel(player) == 0
-					&& !hasOwnBlackDomainSource(player)) {
+			if (isGodDomainEffect(player) && GuiyuDomainCompat.addonLevel(player) == 0) {
 				clearRealDomain(player);
 				ExistenceOrNothingness.LOGGER.info("[{}] 已清理 {} 身上残留的神域",
 						ExistenceOrNothingness.MOD_ID, player.getName().getString());

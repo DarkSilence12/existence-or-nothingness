@@ -11,7 +11,6 @@
 //          没有圆心、没有径向环/放射刻度、没有旋转结构 → 不再是「贴在屏幕上的法阵 / 漩涡」；
 //          法阵只由世界空间「天空法阵」那唯一一套承担。
 //          域外日食天幕（eclipse=1）保持 r18c 深墨云 + 暗琥珀地平余晖的既有观感不变。
-// 1.20.91：全维度天幕从「几乎均匀的深蓝黑带」重做为可辨识的墨云天幕（提高对比 + α=1.0 遮住原版天空）。
 in vec2 vUv;
 in vec4 vCol;
 out vec4 fragColor;
@@ -59,25 +58,13 @@ void main() {
     float clouds = smoothstep(0.30, 0.72, cn);
     float radial = 1.0 - smoothstep(0.20, 0.95, rc);
 
-    // ---- 全维度天幕（eclipse = 0）：1.20.91 重做（实机反馈「只剩天空法阵、周围天幕不见」）----
-    // 1.20.68~1.20.90：dimInk 只有 0.024~0.062、α=0.90，实机画面上是一条几乎均匀的深蓝黑带
-    //   （10% 原版白昼蓝天空从 α=0.90 的缝里透出来 + 云纹对比被压没 → 看不出天幕）。
-    // 1.20.91：提高墨云对比（暗墨云隙 ↔ 暖墨云脊）+ 云脊暗金边 + 贴地平线的暗琥珀余晖；
-    //   α 改 1.0 完全遮住原版天空（太阳/月/星不透）。仍然不做屏幕居中的径向环/对数漩涡
-    //   （1.20.68 删掉的那套会像贴在屏幕上的法阵，与本模组世界空间天空法阵重复）。
-    vec2 q1 = vec2(p.x * 0.85 + t * 0.015, p.y * 2.60 - t * 0.022);
-    float k1 = fbm3(q1 * 1.25 + vec2(t * 0.024, 4.0));
-    float k2 = fbm3(vec2(p.x * 2.10 - t * 0.030, p.y * 4.80 + t * 0.018) + vec2(7.0, 13.0));
-    float kc = k1 * 0.74 + k2 * 0.36;                          // 墨云密度场
-    float cl = smoothstep(0.18, 0.88, kc);                     // 0 = 云隙暗墨，1 = 云脊暖墨
-    float ridge = smoothstep(0.50, 0.64, kc) * (1.0 - smoothstep(0.64, 0.86, kc)); // 云脊暗金边
-    vec3 inkDark = vec3(0.030, 0.022, 0.026);
-    vec3 inkMid = vec3(0.140, 0.095, 0.060);
-    vec3 dimCol = mix(inkDark, inkMid, cl);
-    dimCol += vec3(0.420, 0.260, 0.080) * ridge * 0.45;
-    float dimHz = smoothstep(0.22, -0.60, p.y);                // 贴地平线的暗琥珀余晖
-    dimCol += vec3(0.300, 0.170, 0.055) * dimHz * dimHz * (0.62 + 0.38 * sin(t * 0.22));
-    dimCol *= mix(0.70, 1.0, smoothstep(0.95, -0.05, p.y));    // 天顶压沉，抬头不亮成一片
+    // ---- 全维度天幕底（eclipse = 0）----
+    // 低对比墨色：深墨 → 越靠地平线下越暖的暗琥珀；只有缓慢漂移的云纹强弱，没有亮点、没有亮环。
+    float dimY = smoothstep(0.30, -0.85, p.y);
+    vec3 dimInk = mix(vec3(0.024, 0.018, 0.022), vec3(0.062, 0.036, 0.019), dimY);
+    dimInk *= 0.78 + 0.44 * clouds;
+    float dimHz = smoothstep(0.20, -0.95, p.y);                 // 贴地平线的一点暗琥珀余晖
+    vec3 dimCol = dimInk + vec3(0.046, 0.027, 0.011) * dimHz * (0.55 + 0.45 * sin(t * 0.22));
 
     // ---- 域外日食天幕（eclipse = 1）：r18c 既有观感（墨云 + 暗琥珀地平辉，无屏幕巨环）----
     vec3 inkOut = mix(vec3(0.030, 0.021, 0.028), vec3(0.230, 0.105, 0.035), smoothstep(0.30, 0.92, c2) * 0.88);
@@ -96,7 +83,7 @@ void main() {
     //          域外分支原本就乘 (1-eclipse) 不用它 → 现在整份 shader 不再有屏幕居中的环。
     vec3 glowE = gold * (edgeGold * 0.22 * breath * radial + hzBand * 0.12 + eclHz * 0.24) * reveal;
 
-    float a = mix(1.0, 0.972, eclipse) * smoothstep(0.0, 0.20, U_Open);   // 1.20.91：全维度 α 0.90 → 1.0（不再透出原版天空）
+    float a = mix(0.90, 0.972, eclipse) * smoothstep(0.0, 0.20, U_Open);
     float dn = hash21(gl_FragCoord.xy + fract(t) * 19.0) - 0.5;
     vec3 rgbDim = dimCol * a;
     vec3 rgbEcl = clamp(inkOut * a + max(glowE, 0.0), 0.0, 1.0);

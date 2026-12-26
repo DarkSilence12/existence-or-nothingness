@@ -3,12 +3,10 @@ package he.client.domain;
 import com.mojang.blaze3d.systems.RenderSystem;
 import he.client.domain.DomainClientState.Center;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
-import net.minecraft.block.BlockState;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.ShaderProgram;
 import net.minecraft.client.render.Camera;
 import net.minecraft.client.world.ClientWorld;
-import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import org.joml.Matrix4f;
 
@@ -117,8 +115,6 @@ public final class GodDomainVfx {
 	private static final int GROUND_N = 40;
 	/** 地面法阵外延（×交圆半径）。 */
 	private static final float GROUND_EXT = 1.16f;
-	/** 1.20.72：贴地判定向下扫描的最大格数（超过则视为无地面交面 → 悬空闭合球壳）。 */
-	private static final int GROUND_SCAN = 32;
 	/**
 	 * 地面法阵相对脚底（= 所踩方块顶面，baseY）的抬升量（1.20.64）。
 	 *
@@ -275,13 +271,6 @@ public final class GodDomainVfx {
 	private static boolean fadeSky;
 	/** 1.20.68：关域倒放期间沿用最后一座域的类型（true = 信标域 → 继续画闭合球壳退场，不突然换成半球+平底）。 */
 	private static boolean fadePinned;
-	/** 1.20.72 诊断：最近一帧随身域的贴地判定 {地面 y, 交圆半径 sealR, 是否贴地 0/1}，供 selftest 探针读取。 */
-	private static double dbgGroundY = Double.NaN;
-	private static double dbgSealR;
-	private static boolean dbgGrounded;
-	/** 1.20.72 诊断日志节拍计数器（FADE 跟随 / SHELL 贴地判定各一支）。 */
-	private static int dbgFadeTick;
-	private static int dbgShellTick;
 	/** 本帧的顶点模式：true = 顶点已在 Java 端乘过视图矩阵（shader 的 ModelViewMat 为单位阵）。 */
 	private static boolean preMv;
 	/** 1.20.65 诊断：最近一帧「天空法阵」世界锚点 (x, y+SKY_ARRAY_HEIGHT, z) 与展开进度 P（-1 = 本帧天空层未跑；0 = 天幕在但法阵未展开；>0 = 已画）。 */
@@ -291,11 +280,6 @@ public final class GodDomainVfx {
 	/** 1.20.65 诊断（只读，供实机验证/回归探针）：{锚点 x, 锚点 y, 锚点 z, 展开进度 P}。 */
 	public static double[] skyArrayDebug() {
 		return new double[]{dbgSkyAx, dbgSkyAy, dbgSkyAz, dbgSkyP};
-	}
-
-	/** 1.20.72 诊断（只读，供 selftest 截图核对贴地/悬空）：{地面 y, 交圆半径 sealR, 是否贴地 0/1}。 */
-	public static double[] groundSealDebug() {
-		return new double[]{dbgGroundY, dbgSealR, dbgGrounded ? 1.0 : 0.0};
 	}
 
 	private GodDomainVfx() {
@@ -438,35 +422,10 @@ public final class GodDomainVfx {
 			fadeSky = fullDimension && !centers.get(0).pinned;
 			fadePinned = centers.get(0).pinned;
 		} else if (fadeValid) {
-			// 1.20.73：收回/收敛动画期间，非 pinned 的随身神域每一帧以「玩家当前插值脚底」为圆心收缩并淡出（跟脚）。
-			// 只改淡出圆心，造型仍是 1.20.70 的黑金穹顶 + 地面法阵片；pinned 信标域圆心冻结在碑位，不跟随玩家。
+			// 1.20.70：收回/收敛动画期间，淡出圆心固定在关域瞬间记下的位置。
 			useFade = true;
-			if (!fadePinned && client.player != null) {
-				Vec3d lf = client.player.getLerpedPos(tickDelta);
-				fadeX = lf.x;
-				fadeY = lf.y;
-				fadeZ = lf.z;
-			}
 		} else {
 			return;
-		}
-
-		// 1.20.73：收回跟脚诊断（-Deon.domain.dbg=log；约每 10 帧一条）。
-		// center = 本帧实际淡出圆心；playerFeet = 玩家插值脚底；pinned=1 时 center 冻结属预期。
-		if (dbg("log")) {
-			if (dbgFadeTick++ % 10 == 0) {
-				double px = fadeX, py = fadeY, pz = fadeZ;
-				if (client.player != null) {
-					Vec3d lp = client.player.getLerpedPos(tickDelta);
-					px = lp.x;
-					py = lp.y;
-					pz = lp.z;
-				}
-				System.out.println("[EON][GODVFX-FADE] t=" + f3(openT)
-						+ " center=(" + f3(fadeX) + "," + f3(fadeY) + "," + f3(fadeZ) + ")"
-						+ " playerFeet=(" + f3(px) + "," + f3(py) + "," + f3(pz) + ")"
-						+ " r=" + f3(fadeR) + " pinned=" + fadePinned + " mode=" + (useFade ? "fade" : "live"));
-			}
 		}
 
 		// ---- 域内外判定：只有相机真的在某座域的球内才算「域内」（全维度天幕 = 相机在失去边界的那座随身域球内） ----
@@ -641,13 +600,18 @@ public final class GodDomainVfx {
 			return;
 		}
 
-		// ---------- 1.20.72 回滚：随身域几何恢复 1.20.70 原黑金「上半球穹顶 + 脚底地面法阵片」（不再改成完整球/球∩地面交圆/悬空闭合壳） ----------
-		// 幕 1 地面法阵（径向铺开）→ 幕 2 穹顶（自天顶垂落）；pinned 信标域仍走上方的闭合球壳分支。
-		if (groundOpenByte > 0) {
+		// 1.20.70：随身域几何 = 黑金「上半球穹顶 + 脚底地面法阵片」；pinned 信标域走上方的闭合球壳分支。
+		// 域内先画穹顶再画地面（地面压在穹顶上），域外先画地面再画穹顶（穹顶罩住地面）；穹顶外壳不透明度用 domeByte。
+		if (camInside) {
+			if (domeOpenByte > 0) {
+				drawDomeBlock(baseX, baseY, baseZ, R, tHi, tLo, domeOpenByte, domeByte, false);
+			}
 			drawGroundBlock(baseX, baseY, baseZ, R, tHi, tLo, groundOpenByte, insideByte);
-		}
-		if (domeOpenByte > 0) {
-			drawDomeBlock(baseX, baseY, baseZ, R, tHi, tLo, domeOpenByte, insideByte, false);
+		} else {
+			drawGroundBlock(baseX, baseY, baseZ, R, tHi, tLo, groundOpenByte, insideByte);
+			if (domeOpenByte > 0) {
+				drawDomeBlock(baseX, baseY, baseZ, R, tHi, tLo, domeOpenByte, domeByte, false);
+			}
 		}
 
 		// ---------- 3) 八道星芒尖塔（域外是「从域界升起的尖塔」，域内是细金柱）—— 幕 3：自地面升起并点亮 ----------
@@ -1256,34 +1220,6 @@ public final class GodDomainVfx {
 		return new double[]{c.rx, c.ry, c.rz};
 	}
 
-	/**
-	 * 1.20.72：探测脚底投影所在方块的顶面高度（地面平面 y）。
-	 *
-	 * <p>从脚底 y 向下最多扫 {@link #GROUND_SCAN} 格，找到第一格非空气方块 → 返回其顶面（y + 1.0）；
-	 * 扫不到地面（高空 / 虚空 / 下方全空）返回 {@link Double#NaN}，调用方据此判「不贴地 → 闭合球壳」。
-	 * 液体视为非空气（与旧口径一致：浮在水面上时法阵贴水面）。</p>
-	 */
-	private static double probeGroundY(ClientWorld world, double x, double y, double z) {
-		if (world == null) {
-			return Double.NaN;
-		}
-		int gx = (int) Math.floor(x);
-		int gz = (int) Math.floor(z);
-		int gy = (int) Math.floor(y);
-		int bottom = world.getBottomY();
-		BlockPos.Mutable pos = new BlockPos.Mutable(gx, gy, gz);
-		int scanned = 0;
-		while (pos.getY() >= bottom && scanned <= GROUND_SCAN) {
-			BlockState st = world.getBlockState(pos);
-			if (!st.isAir()) {
-				return pos.getY() + 1.0;
-			}
-			pos.setY(pos.getY() - 1);
-			scanned++;
-		}
-		return Double.NaN;
-	}
-
 	// ------------------------------------------------------------------
 	// 降级路径汇总
 	// ------------------------------------------------------------------
@@ -1603,10 +1539,5 @@ public final class GodDomainVfx {
 
 	private static String f3(float v) {
 		return String.format(java.util.Locale.ROOT, "%.3f", v);
-	}
-
-	/** 1.20.72：double 版诊断格式化（诊断字段多为 double，避免逐处强转）。 */
-	private static String f3(double v) {
-		return f3((float) v);
 	}
 }
