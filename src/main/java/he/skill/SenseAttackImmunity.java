@@ -40,9 +40,14 @@ import net.minecraft.world.World;
  *       附带失明（60t）时拦掉。</li>
  * </ul>
  *
- * <p>不新增 Mixin：只给已有的 {@code SpiritDamageHookMixin}（PlayerEvents 入口）与
- * {@code GodEffectGuardMixin}（LivingEntity 上 buff 入口）加判定；
- * 本模组自己的无视鬼 / 补丁继承规则也统一走 {@link #isUnseen}，让虚无异类在那边同样算不可视。
+ * <p>1.20.94 先把关在 {@code SpiritDamageHookMixin}（PlayerEvents 入口）与
+ * {@code GodEffectGuardMixin}（LivingEntity 上 buff 入口）；
+ * 1.20.95 起再从根源上不选你——5 个针对 smfs 鬼实体的 Mixin
+ * （{@code CryingGhostSenseMixin} / {@code GongGhostSenseMixin} / {@code SuonaGhostSenseMixin} /
+ * {@code QiaomenGhostSenseMixin} / {@code DeathSightSenseMixin}）在目标筛选 / 范围伤害名单 /
+ * 出手入口直接剔掉免疫玩家：鬼不再把你锁为目标、不为你开阶段、不传送、不刷门、不放范围伤害，
+ * 原有的两个入口拦截保留作兜底。本模组自己的无视鬼 / 补丁继承规则也统一走 {@link #isUnseen}，
+ * 让虚无异类在那边同样算不可视。
  *
  * @author 长河
  * @license MIT
