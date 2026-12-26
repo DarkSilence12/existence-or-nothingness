@@ -61,6 +61,18 @@ public final class DomainRender {
 	public static final float FOG_G = 0.020f;
 	public static final float FOG_B = 0.009f;
 	/**
+	 * 1.20.104：全维度天幕地平线同色雾。
+	 *
+	 * <p>与 {@code eon_domain_sky.fsh} 的地平线暗琥珀（实测截图中位色约 sRGB(33,21,11)）对齐：
+	 * 天幕出现（α 从 0→1）时雾色也按同一条 {@code smoothstep(0, 0.20, openT)} 曲线从原版远景雾切到这组暗琥珀，
+	 * 已加载区块边缘的远景地形化进天幕同色，而不是被原版天蓝雾（RGB≈120,167,255）染出一条亮蓝细线。</p>
+	 */
+	private static final float SKY_FOG_R = 0.135f;
+	private static final float SKY_FOG_G = 0.084f;
+	private static final float SKY_FOG_B = 0.042f;
+	/** 天幕 α 完全显现的 openT 阈值（与 sky shader 的 smoothstep(0.0, 0.20, U_Open) 一致）。 */
+	private static final float SKY_FOG_REVEAL_END = 0.20f;
+	/**
 	 * 1.20.68：正常（非全维度）神域的暗琥珀吞没雾只给「域心深处」的镜头 —— 镜头距域心 ≤ {@code R × 0.68} 才压雾。
 	 *
 	 * <p>真实包 1.20.67 会话反馈（fb_01）：神域半径 R=64，玩家站在域界附近（d=62.2 / 64，距域壁仅 1.8 格）
@@ -375,6 +387,28 @@ public final class DomainRender {
 			double lim = radius * FOG_INNER_FRACTION;
 			deepInside = ox * ox + oy * oy + oz * oz <= lim * lim;
 		}
+		// 1.20.104：全维度天幕出现时，雾色跟天幕 α 同步从原版远景雾过渡到天幕地平线暗琥珀。
+		// 旧版幕 1/2 一直用原版天蓝远景雾直到幕 3（a3>0.0005），而天幕球壳此时早已不透明：
+		// 已加载区块边缘的远景地形被原版天蓝雾染成亮蓝，在棕色天幕下露出「天边一线亮蓝」。
+		if (skyHere && radius > 0.0f) {
+			float reveal = MathHelper.clamp(GodDomainVfx.openT() / SKY_FOG_REVEAL_END, 0.0f, 1.0f);
+			reveal = reveal * reveal * (3.0f - 2.0f * reveal);
+			float k = MathHelper.clamp(a3, 0.0f, 1.0f);
+			float fr = MathHelper.lerp(reveal, vf[0], SKY_FOG_R);
+			float fg = MathHelper.lerp(reveal, vf[1], SKY_FOG_G);
+			float fb = MathHelper.lerp(reveal, vf[2], SKY_FOG_B);
+			float near = 10.0f;
+			float far = 84.0f;
+			float st = MathHelper.lerp(k, vf[3], near);
+			float en = MathHelper.lerp(k, vf[4], Math.max(near + 1.0f, far));
+			applyFogOverride(FogShape.SPHERE, MathHelper.clamp(fr, 0.0f, 1.0f), MathHelper.clamp(fg, 0.0f, 1.0f),
+					MathHelper.clamp(fb, 0.0f, 1.0f), st, Math.max(st + 1.0f, en));
+			if (GodDomainVfx.dbg("fog")) {
+				fogDbg("sky", "r=" + fmt2(radius) + " sky=1 a3=" + fmt3(a3) + " rv=" + fmt2(reveal) + " k=" + fmt2(k)
+						+ " want=" + fmt3(fr) + "," + fmt3(fg) + "," + fmt3(fb) + " " + fmt1(st) + "->" + fmt1(en));
+			}
+			return;
+		}
 		if (radius <= 0.0f || a3 <= 0.0005f || !deepInside) {
 			// 域外 / 域界边缘 / 非幕 3（含 1.20.64 去掉 isGod 门槛后的任意本地玩家 / LAN 旁观者）：还原原版远景雾。
 			// 真实包 1.20.63 实测：本地玩家身上挂着 smfs BLACK_GHOST_DOMAIN(_TARGET) 效果时，本体 EffectRenderHandler
@@ -391,11 +425,6 @@ public final class DomainRender {
 		// 0.22 / 0.80 的中间档在 projA q156 里把域内地面法阵也压暗了 → 定为 0.30 / 0.95：域心仍见暗琥珀远雾，符阵不被吞掉）
 		float near = radius * 0.30f;
 		float far = radius * 0.95f;
-		if (skyHere) {
-			// 失去边界：更重的吞没雾
-			near = 10.0f;
-			far = 84.0f;
-		}
 		float k = MathHelper.clamp(a3, 0.0f, 1.0f);
 		float fr = MathHelper.lerp(k, vf[0], FOG_R);
 		float fg = MathHelper.lerp(k, vf[1], FOG_G);
