@@ -271,6 +271,11 @@ public final class DomainClientState {
 			if (!center.dim.equals(dim)) {
 				continue;
 			}
+			// 1.20.105：全维度随身域（失去边界）不再受「相机在半径 R 球内」限制 —— 同维度任意高度/距离都在域内。
+			if (fullDimension && !center.pinned) {
+				list.add(center);
+				continue;
+			}
 			double limit = center.visualRadius() * 4.0 + 64.0;
 			if (center.squaredDistanceTo(camera) > limit * limit) {
 				continue;
@@ -279,7 +284,15 @@ public final class DomainClientState {
 		}
 		list.sort((a, b) -> Double.compare(a.squaredDistanceTo(camera), b.squaredDistanceTo(camera)));
 		if (list.size() > 3) {
-			return list.subList(0, 3);
+			// 1.20.105：先裁掉远处的锚定域，确保全维度随身域不会因为排在第 4 位被丢掉
+			for (int i = list.size() - 1; i >= 0 && list.size() > 3; i--) {
+				if (list.get(i).pinned) {
+					list.remove(i);
+				}
+			}
+			if (list.size() > 3) {
+				return list.subList(0, 3);
+			}
 		}
 		return list;
 	}
@@ -295,12 +308,23 @@ public final class DomainClientState {
 			return null;
 		}
 		String dim = dimensionId(world);
+		Center fullHere = null;
 		for (Center center : CENTERS) {
-			if (center.dim.equals(dim) && center.contains(camera.x, camera.y, camera.z)) {
+			if (!center.dim.equals(dim)) {
+				continue;
+			}
+			// 1.20.105：全维度随身域 = 整座维度都在域内（不再只认半径 R 的球）
+			if (fullDimension && !center.pinned) {
+				if (fullHere == null || center.squaredDistanceTo(camera) < fullHere.squaredDistanceTo(camera)) {
+					fullHere = center;
+				}
+				continue;
+			}
+			if (center.contains(camera.x, camera.y, camera.z)) {
 				return center;
 			}
 		}
-		return null;
+		return fullHere;
 	}
 
 	/**

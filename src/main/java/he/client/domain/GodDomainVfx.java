@@ -432,21 +432,27 @@ public final class GodDomainVfx {
 		boolean insideAny = false;
 		boolean fullSkyHere = false;
 		if (useFade) {
-			double dx = fadeX - cam.x, dy = fadeY - cam.y, dz = fadeZ - cam.z;
-			insideAny = !fullDimension && (dx * dx + dy * dy + dz * dz) <= fadeR * fadeR;
+			if (fullDimension && fadeSky) {
+				// 1.20.105：全维度天幕淡出任意位置都算域内，不再受关闭瞬间的 R 球限制
+				fullSkyHere = true;
+			} else {
+				double dx = fadeX - cam.x, dy = fadeY - cam.y, dz = fadeZ - cam.z;
+				insideAny = !fullDimension && (dx * dx + dy * dy + dz * dz) <= fadeR * fadeR;
+			}
 		} else {
 			for (Center c : centers) {
+				// 1.20.105：全维度随身域不看相机距离 —— 飞到高空/远处也保持天幕、法阵与雾
+				if (fullDimension && !c.pinned) {
+					fullSkyHere = true;
+					continue;
+				}
 				double[] p = renderCenter(c, client, tickDelta);
 				double dx = p[0] - cam.x, dy = p[1] - cam.y, dz = p[2] - cam.z;
 				double r = c.visualRadius();
 				if (dx * dx + dy * dy + dz * dz > r * r) {
 					continue;
 				}
-				if (fullDimension && !c.pinned) {
-					fullSkyHere = true;
-				} else {
-					insideAny = true;
-				}
+				insideAny = true;
 			}
 		}
 		// 屏幕空间效果（暗角）只给域内玩家：域内风格 0 / 全维度天幕之内风格 1；域外旁观者不压暗、不调色。
@@ -977,22 +983,22 @@ public final class GodDomainVfx {
 		}
 		// 1.20.64：关域倒放期间（centers 已空、strength 已归零）用冻结的最后一座域继续画天幕，让它随 openT 一起退场
 		boolean fadeMode = centers.isEmpty();
+		boolean inside = fadeMode;
 		if (fadeMode) {
 			if (!fadeValid || !fadeSky) {
 				return;
 			}
+			// 1.20.105：全维度天幕退场同样不要求相机在落盘时的 R 球内
+			inside = true;
 		} else if (!DomainClientState.fullDimension() || strength <= 0.05f) {
 			return;
 		}
 		Vec3d cam = context.camera().getPos();
 		float tickDelta = context.tickDelta();
-		boolean inside = false;
 		// 1.20.65：天空法阵的锚点 = 神域拥有者（随身域中心，与域心同一条平滑坐标 renderCenter → 神的 getLerpedPos(tickDelta) / 客机缓动 rx,ry,rz）
 		double ownerX = fadeX, ownerY = fadeY, ownerZ = fadeZ;
-		if (fadeMode) {
-			double dx = fadeX - cam.x, dy = fadeY - cam.y, dz = fadeZ - cam.z;
-			inside = dx * dx + dy * dy + dz * dz <= fadeR * fadeR;
-		} else {
+		if (!fadeMode) {
+			boolean fullSky = DomainClientState.fullDimension();
 			for (Center c : centers) {
 				if (c.pinned) {
 					continue;
@@ -1000,7 +1006,8 @@ public final class GodDomainVfx {
 				double[] p = renderCenter(c, client, tickDelta);
 				double dx = p[0] - cam.x, dy = p[1] - cam.y, dz = p[2] - cam.z;
 				double r = c.visualRadius();
-				if (dx * dx + dy * dy + dz * dz <= r * r) {
+				// 1.20.105：全维度随身域在整座维度任意位置都画天幕/法阵，不再要求相机落在半径 R 球内
+				if (fullSky || dx * dx + dy * dy + dz * dz <= r * r) {
 					inside = true;
 					ownerX = p[0];
 					ownerY = p[1];
@@ -1134,8 +1141,11 @@ public final class GodDomainVfx {
 		p = Math.min(1.0f, p);
 		// 展开/收拢缓入缓出（关域倒放时 openT 1→0，法阵沿同一条曲线由外向内收拢回圆心）
 		float ps = p * p * (3.0f - 2.0f * p);
+		// 1.20.105：全维度下相机可能飞得比法阵盘面还高（自由相机 / 高空）。盘面始终至少保持「高于镜头 120 格」，
+		// 正常飞行的神（镜头≈主人）仍是主人头顶 120 格，不随视角转动；相机降到主人以下时回到主人头顶高度。
+		double anchorY = Math.max(oy, cam.y) + SKY_ARRAY_HEIGHT;
 		dbgSkyAx = ox;
-		dbgSkyAy = oy + SKY_ARRAY_HEIGHT;
+		dbgSkyAy = anchorY;
 		dbgSkyAz = oz;
 		dbgSkyP = ps;
 		int pByte = Math.max(1, Math.min(255, Math.round(ps * 255.0f)));
@@ -1144,7 +1154,7 @@ public final class GodDomainVfx {
 			return;
 		}
 		float gx = (float) (ox - cam.x);
-		float gy = (float) (oy + SKY_ARRAY_HEIGHT - cam.y);
+		float gy = (float) (anchorY - cam.y);
 		float gz = (float) (oz - cam.z);
 		float R = (float) SKY_ARRAY_RADIUS;
 		float eR = R * GROUND_EXT;

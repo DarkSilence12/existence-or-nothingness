@@ -359,9 +359,11 @@ public final class DomainRender {
 			// 雾与天幕跟着同一条 openT 曲线退场（不会突然跳没）。
 			double[] fs = GodDomainVfx.fadeSphere();
 			double dx = pos.x - fs[0], dy = pos.y - fs[1], dz = pos.z - fs[2];
-			if (dx * dx + dy * dy + dz * dz <= fs[3] * fs[3]) {
+			// 1.20.105：全维度天幕退场不受相机位置限制（同维度任意高度/距离继续按 openT 退场）
+			boolean fadeSky = GodDomainVfx.fadeSkyHere();
+			if (fadeSky || dx * dx + dy * dy + dz * dz <= fs[3] * fs[3]) {
 				radius = (float) fs[3];
-				skyHere = GodDomainVfx.fadeSkyHere();
+				skyHere = fadeSky;
 				ccx = fs[0];
 				ccy = fs[1];
 				ccz = fs[2];
