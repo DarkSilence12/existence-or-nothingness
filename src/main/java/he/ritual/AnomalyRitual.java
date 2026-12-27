@@ -389,20 +389,23 @@ public final class AnomalyRitual {
 		int level = stageLevel(local);
 
 		switch (stage) {
-			case 0 -> SenseState.applyVision(player, level, true);
+			case 0 -> {
+				SenseState.applyVisionSource(player, SenseState.SOURCE_WUSHI_RITUAL, level, true);
+				SenseState.clearHearingSource(player, SenseState.SOURCE_WUWEN_RITUAL);
+			}
 			case 1 -> {
-				SenseState.applyVision(player, 10, true);
-				SenseState.applyHearing(player, level, true);
+				SenseState.applyVisionSource(player, SenseState.SOURCE_WUSHI_RITUAL, 10, true);
+				SenseState.applyHearingSource(player, SenseState.SOURCE_WUWEN_RITUAL, level, true);
 			}
 			case 2 -> {
-				SenseState.applyVision(player, 10, true);
-				SenseState.applyHearing(player, 10, true);
+				SenseState.applyVisionSource(player, SenseState.SOURCE_WUSHI_RITUAL, 10, true);
+				SenseState.applyHearingSource(player, SenseState.SOURCE_WUWEN_RITUAL, 10, true);
 				player.addStatusEffect(new StatusEffectInstance(
 						ModEffects.WUNIAN_THOUGHT_SEVERED, 60, 0, false, false, true));
 			}
 			default -> {
-				SenseState.applyVision(player, 10, true);
-				SenseState.applyHearing(player, 10, true);
+				SenseState.applyVisionSource(player, SenseState.SOURCE_WUSHI_RITUAL, 10, true);
+				SenseState.applyHearingSource(player, SenseState.SOURCE_WUWEN_RITUAL, 10, true);
 				player.addStatusEffect(new StatusEffectInstance(
 						ModEffects.WUNIAN_THOUGHT_SEVERED, 60, 0, false, false, true));
 				if (player instanceof FormCarrier carrier) {
@@ -641,7 +644,8 @@ public final class AnomalyRitual {
 		AberrationPopupS2CPacket.send(player);
 
 		// 异类感官：黑白视觉（NBT 标签）+ 永久 8 级失聪
-		SenseState.applyHearing(player, 8, true);
+		SenseState.applyHearingSource(player, SenseState.SOURCE_WUWEN_ANOMALY, 8, true);
+		SenseState.clearVision(player);
 		AnomalyFlag.set(player, true);
 		RitualStore.markAnomaly(player.getUuid());
 
@@ -813,8 +817,9 @@ public final class AnomalyRitual {
 	// ------------------------------------------------------------------
 
 	private static void clearRitualEffects(ServerPlayerEntity player) {
-		SenseState.clearVision(player);
-		SenseState.clearHearing(player);
+		// 只清仪式自己的来源键，不顺手抹掉神域 / 驾驭物 / 野生鬼 / 其他施法者的效果
+		SenseState.clearVisionSource(player, SenseState.SOURCE_WUSHI_RITUAL);
+		SenseState.clearHearingSource(player, SenseState.SOURCE_WUWEN_RITUAL);
 		player.removeStatusEffect(ModEffects.WUNIAN_THOUGHT_SEVERED);
 		if (player instanceof FormCarrier carrier) {
 			carrier.eon$setWuxingForm(0);

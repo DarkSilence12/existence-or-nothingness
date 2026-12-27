@@ -336,12 +336,10 @@ public final class WushiSkillController {
 
 		if (level <= 0) {
 			BLIND_LEVEL.remove(player.getUuid());
-			// 野生无视鬼的侵蚀还在的话，别把它每秒清掉；
-			// 神域正在供应满级失明时也别清，否则神域效果会每秒被摘掉一次再补一次。
-			if (WildSenseAura.visionLevel(player) <= 0
-					&& !he.god.domain.DomainServer.suppliesDebuff(player, 0)) {
-				SenseState.clearVision(player);
-			}
+			// 只收回自己这个控制器的两个来源；野生鬼、仪式、别的玩家鬼域、神域五无各有来源键，
+			// 不再每秒 clearVision 把别人的效果一起抹掉。
+			SenseState.clearVisionSource(player, SenseState.SOURCE_WUSHI_PASSIVE);
+			SenseState.clearVisionSource(player, visionSkillSource(player));
 			endPerception(player);
 			return;
 		}
@@ -349,6 +347,8 @@ public final class WushiSkillController {
 		// 被动副作用：按复苏等级渐进变瞎（1~10 级），再被无念鬼每 5 级压 1 级
 		int passive = WunianSkillController.suppressSensoryLoss(
 				player, Math.min(level, SenseState.MAX_LEVEL));
+		// 被动作为独立来源始终维持，和鬼域技能 / 野生侵蚀 / 仪式 / 神域按最高等级仲裁
+		applyPassiveVision(player, passive);
 		boolean domain = WushiDomain.isActive(player);
 
 		// 鬼域收起后，失明 / 感受自动关闭
@@ -357,9 +357,6 @@ public final class WushiSkillController {
 				resetBlind(player);
 			}
 			endPerception(player);
-			if (!he.god.domain.DomainServer.suppliesDebuff(player, 0)) {
-				applyPassiveVision(player, passive);
-			}
 		} else {
 			// 感受期间每秒补发一次视野，玩家移动 / 新生物进入也能被扫到
 			tickPerception(player);
@@ -373,14 +370,9 @@ public final class WushiSkillController {
 				}
 				applyDomainBlindness(player, amp);
 				growRevival(player);
-			} else {
-				if (isBlindOn(player)) {
-					// 等级掉到七级以下：技能自动关闭
-					resetBlind(player);
-				}
-				if (!he.god.domain.DomainServer.suppliesDebuff(player, 0)) {
-					applyPassiveVision(player, passive);
-				}
+			} else if (isBlindOn(player)) {
+				// 等级掉到七级以下：技能自动关闭
+				resetBlind(player);
 			}
 
 			// ---- 被动 · 四级：鬼域透视（没有按键，张开鬼域就生效）----
@@ -461,6 +453,11 @@ public final class WushiSkillController {
 	 *
 	 * <p>白名单里的玩家整条跳过，不挂自定义效果也不挂原版失明。
 	 */
+	/** 这名玩家的无视鬼域技能对应的来源键。 */
+	private static String visionSkillSource(PlayerEntity caster) {
+		return SenseState.SOURCE_WUSHI_SKILL_PREFIX + caster.getUuid();
+	}
+
 	private static void applyDomainBlindness(ServerPlayerEntity caster, int skillAmp) {
 		Box box = caster.getBoundingBox().expand(RADIUS);
 		int count = 0;
@@ -468,7 +465,7 @@ public final class WushiSkillController {
 
 		// 自己单独处理：从实体查询里排除后不会重复叠加
 		if (!BlindWhitelist.isImmune(caster)) {
-			maxLevel = Math.max(maxLevel, applyBlindTick(caster, skillAmp));
+			maxLevel = Math.max(maxLevel, applyBlindTick(caster, skillAmp, caster));
 			count++;
 		}
 		for (LivingEntity target : caster.getWorld().getEntitiesByClass(LivingEntity.class, box,
@@ -477,7 +474,7 @@ public final class WushiSkillController {
 			if (target instanceof PlayerEntity p && BlindWhitelist.isImmune(p)) {
 				continue;
 			}
-			maxLevel = Math.max(maxLevel, applyBlindTick(target, skillAmp));
+			maxLevel = Math.max(maxLevel, applyBlindTick(target, skillAmp, caster));
 			count++;
 		}
 
@@ -488,73 +485,69 @@ public final class WushiSkillController {
 		}
 	}
 
-	/** 给单个生物写失明等级：被动副作用和技能取更高的一条。返回当前等级（1~10）。 */
-	private static int applyBlindTick(LivingEntity target, int skillAmp) {
-		// 神域白名单庇护：身处神域内的白名单玩家不吃无视鬼任何来源的失明
-		if (target instanceof PlayerEntity sanctuary
-				&& he.god.domain.DomainServer.isSanctuaryPlayer(sanctuary)) {
-			return 0;
-		}
-		int passive = 0;
+	/**
+	 * 给单个生物写失明等级。玩家写入「本次施法者」的独立来源键，
+	 * 由 {@link SenseState} 与被动 / 野生 / 仪式 / 神域取最高；非玩家直接写原版失明。
+	 */
+	private static int applyBlindTick(LivingEntity target, int skillAmp, ServerPlayerEntity caster) {
+		int level = skillAmp + 1;
 		if (target instanceof PlayerEntity player) {
-			passive = WunianSkillController.suppressSensoryLoss(
-					player, Math.min(ghostLevel(player), SenseState.MAX_LEVEL));
-			// 野生鬼侵蚀也算一个来源，和被动一起取最高
-			passive = Math.max(passive, WildSenseAura.visionLevel(player));
+			// 神域白名单庇护：身处神域内的白名单玩家不吃无视鬼任何来源的失明
+			if (he.god.domain.DomainServer.isSanctuaryPlayer(player)) {
+				return 0;
+			}
+			// 异类黑白视觉不吃失明效果
+			if (he.ritual.AnomalyEffects.isAnomaly(player)) {
+				return 0;
+			}
+			SenseState.applyVisionSource(player, visionSkillSource(caster), level, true);
+			return level;
 		}
-		int passiveAmp = Math.max(0, passive - 1);
-		int level = Math.max(passiveAmp, skillAmp) + 1;
 		SenseState.applyVision(target, level, true);
 		return level;
 	}
 
 	private static void clearDomainBlindness(ServerPlayerEntity caster) {
-		resetSelfVision(caster);
+		String source = visionSkillSource(caster);
+		// 只撤掉自己鬼域技能这一条来源：自己和其他玩家身上还留着的被动 / 野生 / 仪式 / 神域 / 别的施法者效果不受影响
+		SenseState.clearVisionSource(caster, source);
 		Box box = caster.getBoundingBox().expand(RADIUS);
 		for (LivingEntity target : caster.getWorld().getEntitiesByClass(LivingEntity.class, box,
-				e -> e != caster && !EchoEntity.isMemoryReplay(e)
-						&& (e.hasStatusEffect(ModEffects.WUSHI_BLINDNESS)
-						|| (!(e instanceof PlayerEntity) && e.hasStatusEffect(StatusEffects.BLINDNESS))))) {
-			resetTargetVision(target);
+				e -> e != caster && !EchoEntity.isMemoryReplay(e))) {
+			if (target instanceof PlayerEntity player) {
+				SenseState.clearVisionSource(player, source);
+			} else if (target.hasStatusEffect(ModEffects.WUSHI_BLINDNESS)
+					|| target.hasStatusEffect(StatusEffects.BLINDNESS)) {
+				SenseState.clearVision(target);
+			}
 		}
+		resetSelfVision(caster);
 	}
 
 	/** 把玩家自己恢复成「只有被动副作用」的视力等级。 */
 	private static void resetSelfVision(ServerPlayerEntity player) {
+		SenseState.clearVisionSource(player, visionSkillSource(player));
 		int level = WunianSkillController.suppressSensoryLoss(
 				player, Math.min(ghostLevel(player), SenseState.MAX_LEVEL));
 		applyPassiveVision(player, level);
 	}
 
-	/** 把目标恢复成「只有被动副作用」的视力等级；没驾驭无视鬼就清掉。 */
-	private static void resetTargetVision(LivingEntity target) {
-		if (target instanceof PlayerEntity player) {
-			int level = WunianSkillController.suppressSensoryLoss(
-					player, Math.min(ghostLevel(player), SenseState.MAX_LEVEL));
-			applyPassiveVision(player, level);
-		} else {
-			SenseState.clearVision(target);
-		}
-	}
-
-	/** 写被动视力；0 级表示副作用被完全压掉，直接清效果。 */
+	/** 写被动视力；0 级表示副作用被完全压掉，只清被动这一条来源。 */
 	private static void applyPassiveVision(PlayerEntity player, int level) {
 		// 神域白名单庇护：白名单玩家在域内不受自身无视鬼驾驭物的失明副作用影响
 		if (he.god.domain.DomainServer.isSanctuaryPlayer(player)) {
+			SenseState.clearVisionSource(player, SenseState.SOURCE_WUSHI_PASSIVE);
 			return;
 		}
-		// 异类的「视」已经是黑白视觉，不再是失明：清掉，别让被动又糊回去
+		// 异类的「视」已经是黑白视觉，不再是失明：清掉被动来源，别让被动又糊回去
 		if (he.ritual.AnomalyEffects.isAnomaly(player)) {
-			SenseState.clearVision(player);
+			SenseState.clearVisionSource(player, SenseState.SOURCE_WUSHI_PASSIVE);
 			return;
 		}
-		// 野生鬼侵蚀 / 异类仪式推进期间不能被被动「0 级」清掉
-		int effective = Math.max(level, WildSenseAura.visionLevel(player));
-		effective = Math.max(effective, he.ritual.AnomalyRitual.ritualVisionLevel(player));
-		if (effective > 0) {
-			SenseState.applyVision(player, effective, true);
+		if (level > 0) {
+			SenseState.applyVisionSource(player, SenseState.SOURCE_WUSHI_PASSIVE, level, true);
 		} else {
-			SenseState.clearVision(player);
+			SenseState.clearVisionSource(player, SenseState.SOURCE_WUSHI_PASSIVE);
 		}
 	}
 

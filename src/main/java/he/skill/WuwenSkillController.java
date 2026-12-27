@@ -326,12 +326,9 @@ public final class WuwenSkillController {
 
 		if (level <= 0) {
 			DEAFEN_LEVEL.remove(player.getUuid());
-			// 野生无闻鬼的侵蚀还在的话，别把它每秒清掉；
-			// 神域正在供应满级失聪时也别清，否则神域效果会每秒被摘掉一次再补一次。
-			if (WildSenseAura.hearingLevel(player) <= 0
-					&& !he.god.domain.DomainServer.suppliesDebuff(player, 1)) {
-				SenseState.clearHearing(player);
-			}
+			// 只收回自己控制器的来源键，不再每秒 clearHearing 把野生鬼 / 仪式 / 神域 / 别的施法者的失聪抹掉
+			SenseState.clearHearingSource(player, SenseState.SOURCE_WUWEN_PASSIVE);
+			SenseState.clearHearingSource(player, hearingSkillSource(player));
 			endPerception(player);
 			return;
 		}
@@ -339,15 +336,14 @@ public final class WuwenSkillController {
 		// 被动副作用：按无闻鬼等级逐渐失去听力（1~10 级），再被无念鬼每 5 级压 1 级
 		int passive = WunianSkillController.suppressSensoryLoss(
 				player, Math.min(level, SenseState.MAX_LEVEL));
+		// 被动作为独立来源始终维持，和鬼域技能 / 野生侵蚀 / 仪式 / 神域 / 异类体质按最高等级仲裁
+		applyPassiveHearing(player, passive);
 		boolean domain = WuwenDomain.isActive(player);
 		if (!domain) {
 			if (isDeafenOn(player)) {
 				resetDeafen(player);
 			}
 			endPerception(player);
-			if (!he.god.domain.DomainServer.suppliesDebuff(player, 1)) {
-				applyPassiveHearing(player, passive);
-			}
 		} else {
 			// ---- 技能一 · 七级：断听（V 手动切换，不再随开域自动展开）----
 			if (level >= LV_DEAFEN && isDeafenOn(player)) {
@@ -357,14 +353,9 @@ public final class WuwenSkillController {
 					DEAFEN_LEVEL.put(player.getUuid(), amp);
 				}
 				applyDomainDeafness(player, amp);
-			} else {
-				if (isDeafenOn(player)) {
-					// 等级掉到七级以下：技能自动关闭
-					resetDeafen(player);
-				}
-				if (!he.god.domain.DomainServer.suppliesDebuff(player, 1)) {
-					applyPassiveHearing(player, passive);
-				}
+			} else if (isDeafenOn(player)) {
+				// 等级掉到七级以下：技能自动关闭
+				resetDeafen(player);
 			}
 
 			// ---- 被动 · 四级：鬼域透视 ----
@@ -433,66 +424,60 @@ public final class WuwenSkillController {
 	 * <p>只影响玩家 —— 原版生物没有「游戏音量」这回事，给它们挂断听只会让
 	 * 无闻鬼的袭击规则平白错过一堆目标。
 	 */
+	/** 这名玩家的无闻鬼域断听技能对应的来源键。 */
+	private static String hearingSkillSource(PlayerEntity caster) {
+		return SenseState.SOURCE_WUWEN_SKILL_PREFIX + caster.getUuid();
+	}
+
 	private static void applyDomainDeafness(ServerPlayerEntity caster, int skillAmp) {
-		applyDeafenTick(caster, skillAmp);
+		applyDeafenTick(caster, skillAmp, caster);
 		Box box = caster.getBoundingBox().expand(RADIUS);
 		for (PlayerEntity target : caster.getWorld().getEntitiesByClass(PlayerEntity.class, box,
 				e -> e.isAlive() && e != caster && !EchoEntity.isMemoryReplay(e))) {
-			applyDeafenTick(target, skillAmp);
+			applyDeafenTick(target, skillAmp, caster);
 		}
 	}
 
-	/** 给单个玩家写断听等级：被动副作用、野生侵蚀和技能取更高的一条。 */
-	private static void applyDeafenTick(PlayerEntity target, int skillAmp) {
+	/**
+	 * 给单个玩家写断听等级。按「本次施法者」记独立来源键，
+	 * 由 {@link SenseState} 与被动 / 野生 / 仪式 / 神域 / 异类体质按最高等级仲裁。
+	 */
+	private static void applyDeafenTick(PlayerEntity target, int skillAmp, ServerPlayerEntity caster) {
 		// 神域白名单庇护：身处神域内的白名单玩家不吃无闻鬼任何来源的失聪
 		if (he.god.domain.DomainServer.isSanctuaryPlayer(target)) {
 			return;
 		}
-		int passive = WunianSkillController.suppressSensoryLoss(
-				target, Math.min(ghostLevel(target), SenseState.MAX_LEVEL));
-		// 野生鬼侵蚀也算一个来源，和被动一起取最高
-		passive = Math.max(passive, WildSenseAura.hearingLevel(target));
-		int passiveAmp = Math.max(0, passive - 1);
-		int level = Math.max(passiveAmp, skillAmp) + 1;
-		SenseState.applyHearing(target, level, true);
+		SenseState.applyHearingSource(target, hearingSkillSource(caster), skillAmp + 1, true);
 	}
 
 	private static void clearDomainDeafness(ServerPlayerEntity caster) {
-		resetHearing(caster);
+		String source = hearingSkillSource(caster);
+		// 只撤掉自己鬼域技能这一条来源；其他来源由各自的控制器 / 来源键继续维持
+		SenseState.clearHearingSource(caster, source);
 		Box box = caster.getBoundingBox().expand(RADIUS);
 		for (PlayerEntity target : caster.getWorld().getEntitiesByClass(PlayerEntity.class, box,
-				e -> e != caster && !EchoEntity.isMemoryReplay(e)
-						&& e.hasStatusEffect(ModEffects.WUWEN_DEAFNESS))) {
-			resetHearing(target);
+				e -> e != caster && !EchoEntity.isMemoryReplay(e))) {
+			SenseState.clearHearingSource(target, source);
 		}
 	}
 
-	/** 把玩家恢复成「只有被动副作用」的听力等级；没驾驭无闻鬼就清掉。 */
-	private static void resetHearing(PlayerEntity player) {
-		int level = WunianSkillController.suppressSensoryLoss(
-				player, Math.min(ghostLevel(player), SenseState.MAX_LEVEL));
-		applyPassiveHearing(player, level);
-	}
-
-	/** 写被动听力；0 级表示副作用被完全压掉，直接清效果。 */
+	/** 写被动听力；0 级表示副作用被完全压掉，只清被动这一条来源。 */
 	private static void applyPassiveHearing(PlayerEntity player, int level) {
 		// 神域白名单庇护：白名单玩家在域内不受自身无闻鬼驾驭物的失聪副作用影响
 		// （虚无异类的固定 8 级听力由 AnomalyEffects 独立维持，不经过这里）
 		if (he.god.domain.DomainServer.isSanctuaryPlayer(player)) {
+			SenseState.clearHearingSource(player, SenseState.SOURCE_WUWEN_PASSIVE);
 			return;
 		}
-		// 异类永久 8 级：听得见，但听不清；也不会被被动清零
+		// 异类固定 8 级由 SOURCE_WUWEN_ANOMALY 维持，被动这一条不参与
 		if (he.ritual.AnomalyEffects.isAnomaly(player)) {
-			SenseState.applyHearing(player, 8, true);
+			SenseState.clearHearingSource(player, SenseState.SOURCE_WUWEN_PASSIVE);
 			return;
 		}
-		// 野生鬼侵蚀 / 异类仪式推进期间不能被被动「0 级」清掉
-		int effective = Math.max(level, WildSenseAura.hearingLevel(player));
-		effective = Math.max(effective, he.ritual.AnomalyRitual.ritualHearingLevel(player));
-		if (effective > 0) {
-			SenseState.applyHearing(player, effective, true);
+		if (level > 0) {
+			SenseState.applyHearingSource(player, SenseState.SOURCE_WUWEN_PASSIVE, level, true);
 		} else {
-			SenseState.clearHearing(player);
+			SenseState.clearHearingSource(player, SenseState.SOURCE_WUWEN_PASSIVE);
 		}
 	}
 

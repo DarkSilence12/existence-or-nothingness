@@ -206,12 +206,12 @@ public final class WildSenseAura {
 		if (level <= 0) {
 			return;
 		}
+		// 野生 / 继承鬼实体只登记自己的来源键，绝不拿 current 硬压别人；
+		// 与驾驭物被动、鬼域技能、仪式、神域按最高等级仲裁。
 		if (vision) {
-			int current = SenseState.visionLevel(player);
-			SenseState.applyVision(player, Math.max(current, level), true);
+			SenseState.applyVisionSource(player, SenseState.SOURCE_WUSHI_WILD, level, true);
 		} else {
-			int current = SenseState.hearingLevel(player);
-			SenseState.applyHearing(player, Math.max(current, level), true);
+			SenseState.applyHearingSource(player, SenseState.SOURCE_WUWEN_WILD, level, true);
 		}
 	}
 

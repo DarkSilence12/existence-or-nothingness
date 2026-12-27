@@ -651,18 +651,22 @@ public final class DomainServer {
 	 * 但听力固定 8 级是体质，只把 9~10 级压回 8 级，不能整条清空。
 	 */
 	private static void sanitizeWhitelistedSensory(ServerPlayerEntity player) {
-		if (player.hasStatusEffect(ModEffects.WUSHI_BLINDNESS)) {
-			player.removeStatusEffect(ModEffects.WUSHI_BLINDNESS);
+		// 委托统一来源账本：清掉全部失明 / 失聪来源；虚无异类仍由账本保留固定 8 级听力体质
+		he.skill.SenseState.sanitizeForSanctuary(player);
+	}
+
+	/**
+	 * 神域五无对玩家只登记神域自己的来源键，不再直接覆盖 WUSHI/WUWEN 效果；
+	 * 与驾驭物被动、鬼域技能、野生鬼、异类体质按最高等级仲裁。
+	 */
+	private static void applyGodSensorySource(ServerPlayerEntity player) {
+		if (GodStore.toggleOn(0)) {
+			he.skill.SenseState.applyVisionSource(
+					player, he.skill.SenseState.SOURCE_WUSHI_GOD, 10, false);
 		}
-		StatusEffectInstance deafness = player.getStatusEffect(ModEffects.WUWEN_DEAFNESS);
-		if (deafness == null) {
-			return;
-		}
-		if (!he.ritual.AnomalyEffects.isAnomaly(player)) {
-			player.removeStatusEffect(ModEffects.WUWEN_DEAFNESS);
-		} else if (deafness.getAmplifier() > 7) {
-			player.removeStatusEffect(ModEffects.WUWEN_DEAFNESS);
-			he.skill.SenseState.applyHearing(player, 8, true);
+		if (GodStore.toggleOn(1)) {
+			he.skill.SenseState.applyHearingSource(
+					player, he.skill.SenseState.SOURCE_WUWEN_GOD, 10, false);
 		}
 	}
 
@@ -694,11 +698,16 @@ public final class DomainServer {
 		// 非神的鬼、玩家与其他生物的判定结果与 1.19.73 完全一致。
 		boolean godsGhost = (entity instanceof GhostEntity || entity instanceof GhostMasterEntity)
 				&& DomainSuppression.isGodsGhost(god, entity);
-		if (!godsGhost && GodStore.toggleOn(0)) {
-			ensureDomainEffect(living, ModEffects.WUSHI_BLINDNESS, 9);
-		}
-		if (!godsGhost && GodStore.toggleOn(1)) {
-			ensureDomainEffect(living, ModEffects.WUWEN_DEAFNESS, 9);
+		if (living instanceof ServerPlayerEntity player) {
+			// 玩家五无走来源账本；非白名单在域内的玩家仍吃神域五无（白名单与神自己已在上方跳过）
+			applyGodSensorySource(player);
+		} else {
+			if (!godsGhost && GodStore.toggleOn(0)) {
+				ensureDomainEffect(living, ModEffects.WUSHI_BLINDNESS, 9);
+			}
+			if (!godsGhost && GodStore.toggleOn(1)) {
+				ensureDomainEffect(living, ModEffects.WUWEN_DEAFNESS, 9);
+			}
 		}
 		if (!godsGhost && GodStore.toggleOn(2)) {
 			ensureDomainEffect(living, ModEffects.WUNIAN_THOUGHT_SEVERED, 0);

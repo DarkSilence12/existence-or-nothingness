@@ -153,6 +153,9 @@ public class ExistenceOrNothingnessMod implements ModInitializer {
 		he.skill.memory.GuimuMemoryCombat.init();
 		// 虚无神路线：第六鬼 / 破境 / 神域 / 抹除 / 寿命 / 终局
 		he.god.GodRoute.init();
+		// 感官效果统一来源仲裁维护（10 秒持续 / 5 秒续期 / 缺失下一 tick 立即补）；
+		// 注册在最后，保证同一 tick 内先收齐神域、仪式、野生鬼等来源再结算。
+		he.skill.SenseState.init();
 		// 虚影追踪：拿着写有失踪者名字的照片，HUD 指路 + 给虚影描边
 		he.anomaly.EchoTracker.init();
 		// 版本标记：方便从日志确认装的是哪一版

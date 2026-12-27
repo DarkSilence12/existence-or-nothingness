@@ -123,11 +123,13 @@ public final class AnomalyEffects {
 			boolean anomaly = AnomalyFlag.has(player);
 			ModNetworking.sendAnomaly(player, anomaly);
 			if (!anomaly) {
+				// 异类标签被移除时收回固定 8 级听力的来源，恢复正常听觉仲裁
+				he.skill.SenseState.clearHearingSource(player, he.skill.SenseState.SOURCE_WUWEN_ANOMALY);
 				continue;
 			}
-			if (he.skill.SenseState.hearingLevel(player) < 8) {
-				he.skill.SenseState.applyHearing(player, 8, true);
-			}
+			// 异类固定 8 级听力：只登记自己的来源键，不覆盖更高的技能/神域等级
+			he.skill.SenseState.applyHearingSource(
+					player, he.skill.SenseState.SOURCE_WUWEN_ANOMALY, 8, true);
 		}
 	}
 }
