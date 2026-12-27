@@ -71,7 +71,8 @@
 		"BlockChangeRecordMixin",
 		"MemoryItemNoMergeMixin",
 		"ServerPlayerCloseScreenMixin",
-		"MinecraftServerAccessor"
+		"MinecraftServerAccessor",
+		"MemoryLineHostRemoveMixin"
 	],
 	"client": [
 		"GameRendererAccessor",

@@ -87,9 +87,11 @@ public final class MemoryLineRestore {
 			}
 			List<MemoryLineState.Line> lines = MemoryLineState.linesOf(id);
 			if (index < 0 || index >= lines.size()) {
-				notify(player, "§c记忆线序号已失效，请重新选择");
-				ExistenceOrNothingness.LOGGER.warn("[{}] {} 记忆线下标越界 index={} size={}",
+				// 列表已在别处变过（宿主死亡 / 消失断了线）：不再弹「序号失效」让玩家白点一下，
+				// 直接按最新线表重推一份列表，客户端界面原位刷新后重新选
+				ExistenceOrNothingness.LOGGER.warn("[{}] {} 记忆线下标越界 index={} size={}，改推最新列表",
 						ExistenceOrNothingness.MOD_ID, player.getName().getString(), index, lines.size());
+				MemoryLineEvents.notifyLinesChanged(id);
 				return false;
 			}
 			MemoryLineState.Line line = lines.get(index);

@@ -720,7 +720,7 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 				});
 
 		// 记忆线列表：死亡被取消时服务端推一份，客户端自己开界面。
-		// 字段顺序必须和 MemoryLineListS2CPacket 的写入顺序逐项一致。
+		// 字段顺序必须和 MemoryLineListS2CPacket 的写入顺序逐项一致（含 1.20.109 新增的 itemCount / mainHand）。
 		ClientPlayNetworking.registerGlobalReceiver(ModNetworking.S2C_MEMORY_LINE_LIST,
 				(client, handler, buf, sender) -> {
 					if (!buf.isReadable()) {
@@ -742,11 +742,42 @@ public class ExistenceOrNothingnessClient implements ClientModInitializer {
 						int xpLevel = buf.readVarInt();
 						long day = buf.readLong();
 						long timeOfDay = buf.readLong();
+						int itemCount = Math.max(0, buf.readVarInt());
+						String mainHand = buf.readString(he.skill.memory.MemoryLineListS2CPacket.MAX_MAIN_HAND_LENGTH);
 						entries.add(new MemoryLineUi.Entry(host, hostType, hostName, dim,
-								x, y, z, health, food, xpLevel, day, timeOfDay));
+								x, y, z, health, food, xpLevel, day, timeOfDay, itemCount, mainHand));
 					}
 					client.execute(() -> {
-						client.setScreen(new MemoryLineUi(entries, pending));
+						// 界面已打开：原位刷新列表（宿主死亡 / 消失断线后服务端重推），不重建 Screen；
+						// 没开界面且 pending=true（首次死亡 / 重登补发）才新开；pending=false 的空列表则无视。
+						if (client.currentScreen instanceof MemoryLineUi screen) {
+							screen.updateEntries(entries, pending);
+						} else if (pending) {
+							client.setScreen(new MemoryLineUi(entries, pending));
+						}
+					});
+				});
+
+		// 记忆线「当时拥有什么」背包快照：确认弹窗点「查看当时物品」后按需回包。
+		// 字段顺序必须和 MemoryLineInventoryS2CPacket 一致：VarInt index + String snbt。
+		ClientPlayNetworking.registerGlobalReceiver(ModNetworking.S2C_MEMORY_LINE_INVENTORY,
+				(client, handler, buf, sender) -> {
+					if (!buf.isReadable()) {
+						return;
+					}
+					int index = buf.readVarInt();
+					String snbt;
+					try {
+						snbt = buf.readString(he.skill.memory.MemoryLineInventoryS2CPacket.MAX_SNBT_LENGTH);
+					} catch (Throwable throwable) {
+						he.ExistenceOrNothingness.LOGGER.warn("[{}] 记忆线背包快照解析失败，已丢弃",
+								he.ExistenceOrNothingness.MOD_ID, throwable);
+						return;
+					}
+					client.execute(() -> {
+						if (client.currentScreen instanceof MemoryLineUi screen) {
+							screen.applyInventory(index, snbt);
+						}
 					});
 				});
 

@@ -22,8 +22,9 @@ import java.util.UUID;
  * 鬼母记忆线（N · 记忆重启）的持久存档。
  *
  * <p>一次「记得你」= 一条 {@link Line}：记录当时的时间、宿主、维度、坐标、
- * 生命 / 饥饿 / 经验 / 状态。<b>不记背包，不记鬼槽 / 复苏度</b>——
- * 复活只回滚玩家，不回滚世界，背包保持死亡时的当前背包。
+ * 生命 / 饥饿 / 经验 / 状态，以及<b>当时身上拥有的物品快照</b>（背包 41 格 SNBT，
+ * 供选线界面只读查看「那时候的自己拥有什么」）。<b>快照只用于展示，复活不拿来回滚背包</b>——
+ * 复活只回滚玩家位置与状态，不替换当前背包；也不记鬼槽 / 复苏度。
  *
  * <p>同一个宿主对同一个玩家可以有多条线（相处一次一条、强行植入一次一条），
  * 但它们<b>共用一份记忆</b>：用掉其中任意一条，这个宿主的所有线一起消失。
@@ -45,6 +46,12 @@ public final class MemoryLineState {
 	public static final String HOST_GHOST_MASTER = "ghost_master";
 	/** 宿主是村民。 */
 	public static final String HOST_VILLAGER = "villager";
+	/** 宿主是动物（被动生物 / 水生 / 环境生物）。 */
+	public static final String HOST_ANIMAL = "animal";
+	/** 宿主是怪物（敌对生物，含凋灵 / 监守者等 Boss）。 */
+	public static final String HOST_MONSTER = "monster";
+	/** 宿主是其它活物（末影龙、铁傀儡、流浪商人等未细分的有生命生物）。 */
+	public static final String HOST_OTHER = "other";
 
 	private static final String FILE_NAME = "eon_guimu_memory_lines.json";
 
@@ -130,7 +137,7 @@ public final class MemoryLineState {
 		return removed;
 	}
 
-	/** 宿主死亡：所有玩家关于这个宿主的线一起断掉。 */
+	/** 宿主死亡或消失（despawn / discard）：所有玩家关于这个宿主的线一起断掉。 */
 	public static int removeByHost(UUID host) {
 		if (host == null) {
 			return 0;
@@ -154,10 +161,30 @@ public final class MemoryLineState {
 		}
 		if (removed > 0) {
 			save();
-			ExistenceOrNothingness.LOGGER.info("[{}] 宿主 {} 死亡，断开 {} 条记忆线",
+			ExistenceOrNothingness.LOGGER.info("[{}] 宿主 {} 消失，断开 {} 条记忆线",
 					ExistenceOrNothingness.MOD_ID, host, removed);
 		}
 		return removed;
+	}
+
+	/**
+	 * 断某宿主线之前先取「哪些主人有关于这个宿主的线」，断线后据此通知这些主人
+	 * 刷新已打开的选线界面（同宿主多条线只返回一次主人 UUID）。
+	 */
+	public static List<UUID> ownersOfHost(UUID host) {
+		if (host == null) {
+			return List.of();
+		}
+		List<UUID> owners = new ArrayList<>();
+		for (Map.Entry<UUID, List<Line>> entry : LINES.entrySet()) {
+			for (Line line : entry.getValue()) {
+				if (line.host().equals(host)) {
+					owners.add(entry.getKey());
+					break;
+				}
+			}
+		}
+		return owners;
 	}
 
 	// ------------------------------------------------------------------
@@ -276,6 +303,13 @@ public final class MemoryLineState {
 		item.addProperty("day", line.day());
 		item.addProperty("timeOfDay", line.timeOfDay());
 		item.addProperty("created", line.created());
+		if (line.inventorySnbt() != null && !line.inventorySnbt().isEmpty()) {
+			item.addProperty("inv", line.inventorySnbt());
+		}
+		item.addProperty("itemCount", line.itemCount());
+		if (line.mainHand() != null && !line.mainHand().isEmpty()) {
+			item.addProperty("mainHand", line.mainHand());
+		}
 		JsonArray effects = new JsonArray();
 		for (Effect effect : line.effects()) {
 			JsonObject e = new JsonObject();
@@ -317,6 +351,9 @@ public final class MemoryLineState {
 					item.has("day") ? item.get("day").getAsLong() : 0L,
 					item.has("timeOfDay") ? item.get("timeOfDay").getAsLong() : 0L,
 					item.has("created") ? item.get("created").getAsLong() : 0L,
+					item.has("inv") && item.get("inv").isJsonPrimitive() ? item.get("inv").getAsString() : "",
+					item.has("itemCount") ? item.get("itemCount").getAsInt() : 0,
+					item.has("mainHand") && item.get("mainHand").isJsonPrimitive() ? item.get("mainHand").getAsString() : "",
 					List.copyOf(effects));
 		} catch (RuntimeException ignored) {
 			// 单条坏数据跳过
@@ -329,17 +366,24 @@ public final class MemoryLineState {
 	 *
 	 * @param owner      线的主人（记住别人的那个人）
 	 * @param host       被记住的宿主
-	 * @param hostType   {@link #HOST_PLAYER} / {@link #HOST_GHOST_MASTER} / {@link #HOST_VILLAGER}
+	 * @param hostType   {@link #HOST_PLAYER} / {@link #HOST_GHOST_MASTER} / {@link #HOST_VILLAGER} /
+	 *                   {@link #HOST_ANIMAL} / {@link #HOST_MONSTER} / {@link #HOST_OTHER}
 	 * @param hostName   建立当天的宿主名字（宿主改名也按当时记）
 	 * @param dimension  维度 id 字符串
 	 * @param day        世界第几天（{@code totalTime / 24000}）
 	 * @param timeOfDay  当天时刻（0–23999）
 	 * @param created    真实时间戳（毫秒），只用于排序与展示
+	 * @param inventorySnbt 记录时刻的背包 41 格 SNBT（{@code PlayerInventory.writeNbt} 输出，空格省略）；空串表示当时身上什么都没有 / 旧数据
+	 * @param itemCount  记录时刻背包内非空物品堆的数量（只用于界面概览）
+	 * @param mainHand   记录时刻主手物品 id（如 {@code minecraft:diamond_sword}）；空串表示空手
+	 * @param effects    记录时刻的状态效果
 	 */
 	public record Line(UUID owner, UUID host, String hostType, String hostName,
 					   String dimension, double x, double y, double z,
 					   float health, int food, int xpLevel, int xp,
-					   long day, long timeOfDay, long created, List<Effect> effects) {
+					   long day, long timeOfDay, long created,
+					   String inventorySnbt, int itemCount, String mainHand,
+					   List<Effect> effects) {
 
 		/** 出生点式的显示名：宿主名 + 维度短名。 */
 		public String shortDimension() {

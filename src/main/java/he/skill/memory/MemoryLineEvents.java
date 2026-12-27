@@ -171,10 +171,12 @@ public final class MemoryLineEvents {
 		try {
 			List<MemoryLineState.Line> lines = MemoryLineState.linesOf(player.getUuid());
 			if (lines.isEmpty()) {
-				// 待复活期间线被宿主死亡 / 其它流程清空：清掉悬空 pending，避免卡在选线态
+				// 待复活期间线被宿主死亡 / 其它流程清空：清掉悬空 pending，并推一份空列表
+				// 让客户端已经打开的选线界面自动清屏，避免停在过期列表上点出「序号失效」
 				MemoryLineState.markPending(player.getUuid(), false);
 				ExistenceOrNothingness.LOGGER.warn("[{}] {} 待复活但已无可用记忆线，清除悬空 pending",
 						ExistenceOrNothingness.MOD_ID, player.getName().getString());
+				pushLineList(player, List.of(), false);
 				return;
 			}
 			if (!ServerPlayNetworking.canSend(player, ModNetworking.S2C_MEMORY_LINE_LIST)) {
@@ -189,6 +191,58 @@ public final class MemoryLineEvents {
 			ExistenceOrNothingness.LOGGER.warn("[{}] 下发记忆线列表异常",
 					ExistenceOrNothingness.MOD_ID, t);
 		}
+	}
+
+	/**
+	 * 某个主人的记忆线发生变化（宿主死亡 / 消失导致断线）时，若他正停在选线界面，
+	 * 按最新线表重发一份列表：客户端收到后<b>原位刷新</b>已打开的界面，不需要玩家点击
+	 * 或「判定失败」后再手动刷新；线全部断光时清掉悬空 pending 并推空列表，客户端自动关屏。
+	 *
+	 * <p>玩家不在线、不在 pending 选线态、或客户端无通道时静默跳过（不产生任何副作用）。
+	 */
+	public static void notifyLinesChanged(UUID ownerId) {
+		if (ownerId == null) {
+			return;
+		}
+		try {
+			MinecraftServer server = MemoryLineManager.currentServer();
+			if (server == null) {
+				return;
+			}
+			ServerPlayerEntity player = server.getPlayerManager().getPlayer(ownerId);
+			if (player == null || player.isRemoved()) {
+				return;
+			}
+			if (!MemoryLineState.isPending(ownerId)) {
+				return;
+			}
+			if (!ServerPlayNetworking.canSend(player, ModNetworking.S2C_MEMORY_LINE_LIST)) {
+				return;
+			}
+			List<MemoryLineState.Line> lines = MemoryLineState.linesOf(ownerId);
+			boolean stillPending = !lines.isEmpty();
+			if (!stillPending) {
+				MemoryLineState.markPending(ownerId, false);
+			}
+			MemoryLineListS2CPacket.send(player, lines, stillPending);
+			ExistenceOrNothingness.LOGGER.info("[{}] {} 的记忆线已变化，已向选线界面推送刷新（剩 {} 条）",
+					ExistenceOrNothingness.MOD_ID, player.getName().getString(), lines.size());
+		} catch (Throwable t) {
+			ExistenceOrNothingness.LOGGER.warn("[{}] 记忆线变更刷新界面异常",
+					ExistenceOrNothingness.MOD_ID, t);
+		}
+	}
+
+	/** 有通道才发包；客户端未装本模组时静默跳过。 */
+	private static void pushLineList(ServerPlayerEntity player, List<MemoryLineState.Line> lines,
+									 boolean pending) {
+		if (player == null) {
+			return;
+		}
+		if (!ServerPlayNetworking.canSend(player, ModNetworking.S2C_MEMORY_LINE_LIST)) {
+			return;
+		}
+		MemoryLineListS2CPacket.send(player, lines, pending);
 	}
 
 	// ------------------------------------------------------------------

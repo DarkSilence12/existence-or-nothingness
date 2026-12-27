@@ -1,6 +1,8 @@
 package he.skill.memory;
 
 import com.xie.smfs.api.TameableItemAPI;
+import com.xie.smfs.entity.GhostEntity;
+import com.xie.smfs.entity.GhostMasterEntity;
 import com.xie.smfs.manager.GhostDomainManager;
 import he.ExistenceOrNothingness;
 import he.entity.EchoEntity;
@@ -12,9 +14,17 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.entity.decoration.ArmorStandEntity;
 import net.minecraft.entity.effect.StatusEffectInstance;
+import net.minecraft.entity.mob.AmbientEntity;
+import net.minecraft.entity.mob.HostileEntity;
+import net.minecraft.entity.mob.WaterCreatureEntity;
+import net.minecraft.entity.passive.PassiveEntity;
 import net.minecraft.entity.passive.VillagerEntity;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.entity.player.PlayerInventory;
+import net.minecraft.item.ItemStack;
+import net.minecraft.nbt.NbtList;
 import net.minecraft.registry.Registries;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.server.MinecraftServer;
@@ -24,6 +34,7 @@ import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.Box;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 
 import java.util.ArrayList;
@@ -39,17 +50,21 @@ import java.util.UUID;
  *
  * <p>两条建线路径共用同一份 {@link MemoryLineState} 线表：
  * <ol>
- *   <li><b>相处</b>：驾驭鬼母的玩家与合法宿主（玩家 / 鬼主 / 村民）在 8 格内
- *       连续相处 5 分钟（6000 tick），自动建一条线；离开 8 格、宿主死亡、
+ *   <li><b>相处</b>：驾驭鬼母的玩家与合法宿主（<b>除灵异体外的一切有生命生物</b>：玩家 / 鬼主 / 村民 /
+ *       动物 / 怪物 / 其它活物，Boss 也算；船、盔甲架、凋灵骷髅头等非活物与灵异体不算）在 8 格内
+ *       连续相处 5 分钟（6000 tick），自动建一条线；离开 8 格、宿主死亡或消失、
  *       任一方换维度、玩家死亡都会把这一对的计时清零。</li>
  *   <li><b>强行植入</b>：成为存在异类且鬼母 10 级后按 N，对 8 格内目标瞬发建线，
  *       30 秒冷却，不要求目标同意。</li>
  * </ol>
  *
  * <p>相处计时只存在于内存（{@link #COMPANIONS}），<b>不落盘</b>：玩家重登、宿主下线后
- * 都按重新计时处理；线本身由 {@link MemoryLineState} 持久化。宿主死亡时通过
- * {@link ServerLivingEntityEvents#AFTER_DEATH} 调 {@link MemoryLineState#removeByHost}
- * 断开所有玩家关于该宿主的线；宿主下线则线保留（设计 §7.4）。
+ * 都按重新计时处理；线本身由 {@link MemoryLineState} 持久化。<b>线数量不设上限</b>：
+ * 同一宿主可以有多条线、不去重，也不会因线多而被回收。
+ * 宿主死亡（{@link ServerLivingEntityEvents#AFTER_DEATH}）或非玩家宿主消失
+ * （despawn / discard，见 {@code MemoryLineHostRemoveMixin}）都会调用本类的
+ * {@link #onHostRemoved}：断掉所有玩家关于该宿主的线，并通知在线的线主人自动刷新
+ * 已打开的选线界面；玩家宿主下线则线保留（设计 §7.4）。
  *
  * <p>只在持久维度（主世界 / 下界 / 末地 / 鬼母记忆基地）记录；旧记忆入侵临时世界、
  * 记忆投影 / 战斗副本等临时维度不计时、不建线。
@@ -83,7 +98,21 @@ public final class MemoryLineManager {
 	 */
 	private static final Map<UUID, Map<UUID, Companion>> COMPANIONS = new HashMap<>();
 
+	/**
+	 * 最近一次服务端 tick 的服务器引用：宿主消失断线时要拿它找在线的线主人推刷新包。
+	 * 只在服务端主线程写，断线回调也在主线程读。
+	 */
+	private static volatile MinecraftServer lastServer;
+
+	/** 停服中：停服阶段世界 / 实体批量清理触发的 setRemoved 不算宿主消失，不许断线。 */
+	private static volatile boolean stopping;
+
 	private MemoryLineManager() {
+	}
+
+	/** 当前服务端实例（未开服 / 已停服时为 {@code null}）。 */
+	public static MinecraftServer currentServer() {
+		return lastServer;
 	}
 
 	// ------------------------------------------------------------------
@@ -97,6 +126,7 @@ public final class MemoryLineManager {
 		MemoryLineState.init();
 		ServerTickEvents.END_SERVER_TICK.register(MemoryLineManager::onServerTick);
 		ServerLivingEntityEvents.AFTER_DEATH.register(MemoryLineManager::onAfterDeath);
+		ServerLifecycleEvents.SERVER_STARTING.register(server -> stopping = false);
 		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
 			try {
 				if (handler.player != null) {
@@ -109,12 +139,14 @@ public final class MemoryLineManager {
 		});
 		ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
 			try {
+				stopping = true;
 				COMPANIONS.clear();
+				lastServer = null;
 			} catch (Throwable ignored) {
 				// 停服清理不影响存档保存
 			}
 		});
-		ExistenceOrNothingness.LOGGER.info("[{}] 鬼母记忆线管理器已挂载（相处计时 / N 强植 / 宿主死亡断线）",
+		ExistenceOrNothingness.LOGGER.info("[{}] 鬼母记忆线管理器已挂载（全活物相处计时 / N 强植 / 宿主死亡或消失断线）",
 				ExistenceOrNothingness.MOD_ID);
 	}
 
@@ -213,8 +245,9 @@ public final class MemoryLineManager {
 	/**
 	 * 建一条记忆线（相处达标 / 强植成功内部共用）。
 	 *
-	 * <p>记录的是<b>主人（复活者）当时的状态</b>：坐标、生命、饥饿、经验、状态效果；
-	 * 宿主只作为「被记住的人」记录 UUID / 类型 / 名字。不记背包、不记鬼槽 / 复苏度。
+	 * <p>记录的是<b>主人（复活者）当时的状态</b>：坐标、生命、饥饿、经验、状态效果，
+	 * 以及当时身上拥有的物品快照（{@link #captureInventorySnbt} 等，只供选线界面查看，
+	 * <b>不参与复活结算</b>）；宿主只作为「被记住的人」记录 UUID / 类型 / 名字。不记鬼槽 / 复苏度。
 	 * 本方法只做身份 / 维度 / 驾驭门禁与落盘，<b>不做 8 格距离判定</b>——距离由调用方
 	 * （相处扫描、{@link #implant}）保证。
 	 *
@@ -258,6 +291,9 @@ public final class MemoryLineManager {
 					world.getTime() / TICKS_PER_DAY,
 					world.getTime() % TICKS_PER_DAY,
 					System.currentTimeMillis(),
+					captureInventorySnbt(owner),
+					countCarriedStacks(owner),
+					mainHandItemId(owner),
 					collectEffects(owner));
 			return MemoryLineState.add(line);
 		} catch (Throwable t) {
@@ -270,13 +306,24 @@ public final class MemoryLineManager {
 	}
 
 	/**
-	 * 宿主类型分类：普通玩家 / 鬼主（驾驭着鬼的玩家）/ 村民；其它实体返回 {@code null}。
+	 * 宿主类型分类（给线表存档与界面标签用）：
+	 * <ul>
+	 *   <li>村民 → {@link MemoryLineState#HOST_VILLAGER}</li>
+	 *   <li>玩家 → 鬼主 {@link MemoryLineState#HOST_GHOST_MASTER} / 普通 {@link MemoryLineState#HOST_PLAYER}</li>
+	 *   <li>敌对生物（含凋灵 / 监守者 / 末影人 / 僵尸类等）→ {@link MemoryLineState#HOST_MONSTER}</li>
+	 *   <li>被动生物 / 水生生物 / 环境生物 → {@link MemoryLineState#HOST_ANIMAL}</li>
+	 *   <li>其余活物（末影龙、铁傀儡、雪傀儡、悦灵、流浪商人等）→ {@link MemoryLineState#HOST_OTHER}</li>
+	 * </ul>
 	 *
-	 * <p>注意：本方法只做类型分类，不做旁观 / 创造 / 回放体过滤；目标合法性见
+	 * <p>灵异体（本模组鬼实体 / 鬼主 / 虚影 / 记忆回放体）与盔甲架返回 {@code null}——它们不算宿主。
+	 * 注意：本方法只做类型分类，不做旁观 / 创造过滤；目标合法性见
 	 * {@link #isLegalHost(LivingEntity)}。
 	 */
 	public static String hostTypeOf(LivingEntity entity) {
 		if (entity == null) {
+			return null;
+		}
+		if (entity instanceof ArmorStandEntity || isSpiritLike(entity)) {
 			return null;
 		}
 		if (entity instanceof VillagerEntity) {
@@ -287,7 +334,32 @@ public final class MemoryLineManager {
 					? MemoryLineState.HOST_GHOST_MASTER
 					: MemoryLineState.HOST_PLAYER;
 		}
-		return null;
+		if (entity instanceof HostileEntity) {
+			return MemoryLineState.HOST_MONSTER;
+		}
+		if (entity instanceof PassiveEntity || entity instanceof WaterCreatureEntity
+				|| entity instanceof AmbientEntity) {
+			return MemoryLineState.HOST_ANIMAL;
+		}
+		return MemoryLineState.HOST_OTHER;
+	}
+
+	/**
+	 * 是否为灵异体 / 记忆回放体：鬼实体（含化相鬼、无念 / 无闻 / 无视 / 无我 / 无星等子类）、
+	 * 鬼主（含张禾等 NPC）、记忆回放体（{@link EchoEntity} 及其子类、带 replay 标签的演出体、
+	 * 虚无归零残影）。这些一律不能当记忆线宿主，也不能靠相处建线。
+	 */
+	public static boolean isSpiritLike(LivingEntity entity) {
+		if (entity == null) {
+			return false;
+		}
+		if (entity instanceof GhostEntity || entity instanceof GhostMasterEntity) {
+			return true;
+		}
+		if (entity instanceof EchoEntity || EchoEntity.isMemoryReplay(entity)) {
+			return true;
+		}
+		return false;
 	}
 
 	/**
@@ -311,6 +383,7 @@ public final class MemoryLineManager {
 
 	private static void onServerTick(MinecraftServer server) {
 		try {
+			lastServer = server;
 			if (server.getTicks() % TICKS_PER_SECOND != 0) {
 				return;
 			}
@@ -400,7 +473,7 @@ public final class MemoryLineManager {
 	// 事件
 	// ------------------------------------------------------------------
 
-	/** 宿主死亡：所有玩家关于该宿主的线一起断；玩家自己死亡同时清自己的相处计时。 */
+	/** 宿主死亡：所有玩家关于该宿主的线一起断并刷新界面；玩家自己死亡同时清自己的相处计时。 */
 	private static void onAfterDeath(LivingEntity entity, DamageSource source) {
 		try {
 			if (entity == null) {
@@ -409,14 +482,39 @@ public final class MemoryLineManager {
 			if (entity instanceof ServerPlayerEntity player) {
 				COMPANIONS.remove(player.getUuid());
 			}
-			// 只对玩家 / 村民 / 鬼主生效；动物、怪物等 hostTypeOf 为 null，跳过
+			// 能当宿主的活物死亡时断线（灵异体 / 盔甲架本就不是宿主，hostTypeOf 返回 null 跳过）
 			if (hostTypeOf(entity) != null) {
-				MemoryLineState.removeByHost(entity.getUuid());
+				onHostRemoved(entity.getUuid());
 			}
 		} catch (Throwable t) {
 			ExistenceOrNothingness.LOGGER.warn("[{}] 宿主死亡断线处理异常：{}",
 					ExistenceOrNothingness.MOD_ID,
 					entity == null ? "?" : entity.getName().getString(), t);
+		}
+	}
+
+	/**
+	 * 宿主消失（死亡、despawn / discard）：断掉所有玩家关于这个宿主的线，并通知在线的线主人
+	 * 立即刷新已打开的选线界面（服务端会按最新线表重发一份列表；列表清空时客户端自动清屏）。
+	 *
+	 * <p>可重复调用：线已不存在时本方法什么都不做，不会重复通知。
+	 */
+	public static void onHostRemoved(UUID hostId) {
+		if (hostId == null || stopping) {
+			return;
+		}
+		try {
+			List<UUID> owners = MemoryLineState.ownersOfHost(hostId);
+			int removed = MemoryLineState.removeByHost(hostId);
+			if (removed <= 0) {
+				return;
+			}
+			for (UUID owner : owners) {
+				MemoryLineEvents.notifyLinesChanged(owner);
+			}
+		} catch (Throwable t) {
+			ExistenceOrNothingness.LOGGER.warn("[{}] 宿主消失断线处理异常：{}",
+					ExistenceOrNothingness.MOD_ID, hostId, t);
 		}
 	}
 
@@ -432,40 +530,67 @@ public final class MemoryLineManager {
 	// 工具
 	// ------------------------------------------------------------------
 
-	/** 8 格内最近的合法宿主；没有返回 {@code null}。 */
+	/**
+	 * 8 格内最合适的合法宿主；没有返回 {@code null}。
+	 *
+	 * <p>宿主放宽到全部活物后，脚边随手一堆鸡牛羊也都在合法名单里，纯「最近」会误选它们。
+	 * 所以先看准星：8 格内、视线夹角约 18° 以内的合法宿主里取最贴近准星的那一只；
+	 * 准星没对着任何合法宿主时再退回「最近」。
+	 */
 	private static LivingEntity pickNearestHost(ServerPlayerEntity player, ServerWorld world) {
 		Box box = player.getBoundingBox().expand(HOST_RANGE);
-		LivingEntity best = null;
-		double bestSquared = HOST_RANGE * HOST_RANGE;
+		Vec3d eye = player.getEyePos();
+		Vec3d look = player.getRotationVec(1.0F);
+		LivingEntity aimed = null;
+		double aimedDot = 0.95D; // cos(18°) 左右：只认准星明确指着的那只
+		LivingEntity nearest = null;
+		double nearestSquared = HOST_RANGE * HOST_RANGE;
 		for (LivingEntity entity : world.getEntitiesByClass(LivingEntity.class, box,
 				MemoryLineManager::isLegalHost)) {
 			if (entity == player || entity.getUuid().equals(player.getUuid())) {
 				continue;
 			}
 			double squared = player.squaredDistanceTo(entity);
-			if (squared <= bestSquared) {
-				bestSquared = squared;
-				best = entity;
+			if (squared > HOST_RANGE * HOST_RANGE) {
+				continue;
+			}
+			if (squared <= nearestSquared) {
+				nearestSquared = squared;
+				nearest = entity;
+			}
+			try {
+				// 指向实体视线中心（眼睛高度）的方向与准星夹角
+				Vec3d target = entity.getEyePos().subtract(eye);
+				double length = target.length();
+				if (length > 1.0E-4D) {
+					double dot = look.dotProduct(target) / length;
+					if (dot >= aimedDot) {
+						aimedDot = dot;
+						aimed = entity;
+					}
+				}
+			} catch (Throwable ignored) {
+				// 单个实体的瞄点异常不影响其它候选与最近兜底
 			}
 		}
-		return best;
+		return aimed != null ? aimed : nearest;
 	}
 
 	/**
-	 * 目标是否可被记住：存活、非旁观、非创造玩家、非记忆回放体，且类型属于
-	 * 玩家 / 鬼主 / 村民。
+	 * 目标是否可被记住（记忆线宿主）：有生命、存活、非旁观、非创世玩家、
+	 * 非盔甲架、非灵异体 / 记忆回放体。Boss（末影龙 / 凋灵 / 监守者等）允许。
 	 */
-	private static boolean isLegalHost(LivingEntity entity) {
+	public static boolean isLegalHost(LivingEntity entity) {
 		if (entity == null || !entity.isAlive() || entity.isSpectator()) {
 			return false;
 		}
-		if (EchoEntity.isMemoryReplay(entity)) {
+		if (entity instanceof ArmorStandEntity || isSpiritLike(entity)) {
 			return false;
 		}
 		if (entity instanceof PlayerEntity player) {
 			return !player.isCreative();
 		}
-		return entity instanceof VillagerEntity;
+		return true;
 	}
 
 	/**
@@ -484,6 +609,54 @@ public final class MemoryLineManager {
 			return api.getTamedGhostCount(player) > 0;
 		} catch (Throwable t) {
 			return false;
+		}
+	}
+
+	/**
+	 * 抓主人当前背包 41 格（快捷栏 0–8 / 背包 9–35 / 护甲 36–39 / 副手 40）的快照，
+	 * 直接复用原版 {@link PlayerInventory#writeNbt} 的 SNBT 文本；空背包返回空串。
+	 *
+	 * <p>快照只读展示用，不参与复活结算；失败按无快照处理，不影响建线本身。
+	 */
+	private static String captureInventorySnbt(ServerPlayerEntity owner) {
+		try {
+			NbtList list = owner.getInventory().writeNbt(new NbtList());
+			return list.isEmpty() ? "" : list.toString();
+		} catch (Throwable t) {
+			ExistenceOrNothingness.LOGGER.warn("[{}] 记忆线背包快照失败：{}",
+					ExistenceOrNothingness.MOD_ID, owner.getName().getString(), t);
+			return "";
+		}
+	}
+
+	/** 数背包里有几堆非空物品（只给选线界面显示「当时携带 N 堆物品」用）。 */
+	private static int countCarriedStacks(ServerPlayerEntity owner) {
+		try {
+			PlayerInventory inventory = owner.getInventory();
+			int count = 0;
+			for (int slot = 0; slot < inventory.size(); slot++) {
+				ItemStack stack = inventory.getStack(slot);
+				if (stack != null && !stack.isEmpty()) {
+					count++;
+				}
+			}
+			return count;
+		} catch (Throwable t) {
+			return 0;
+		}
+	}
+
+	/** 主手物品的注册表 id；空手返回空串。客户端按 id 用本地语言显示物品名。 */
+	private static String mainHandItemId(ServerPlayerEntity owner) {
+		try {
+			ItemStack stack = owner.getMainHandStack();
+			if (stack == null || stack.isEmpty()) {
+				return "";
+			}
+			Identifier id = Registries.ITEM.getId(stack.getItem());
+			return id == null ? "" : id.toString();
+		} catch (Throwable t) {
+			return "";
 		}
 	}
 

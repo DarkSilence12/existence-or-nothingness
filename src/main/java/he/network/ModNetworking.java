@@ -243,6 +243,10 @@ public final class ModNetworking {
 	public static final Identifier C2S_MEMORY_LINE_ACTION =
 			new Identifier(ExistenceOrNothingness.MOD_ID, "c2s_memory_line_action");
 
+	/** S2C：某条记忆线记录时刻的背包快照（{@code VarInt 线序号 + String 背包 SNBT}）。 */
+	public static final Identifier S2C_MEMORY_LINE_INVENTORY =
+			new Identifier(ExistenceOrNothingness.MOD_ID, "s2c_memory_line_inventory");
+
 	/** 巅峰记录包的每玩家冷却（tick）：10 tick = 0.5 秒，远低于正常手动记录节奏。 */
 	private static final int BELL_RECORD_COOLDOWN_TICKS = 10;
 	/** 每玩家上次放行巅峰记录的服务端 tick；只在服务端主线程读写，无需并发保护。 */
