@@ -13,6 +13,7 @@ import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.effect.StatusEffect;
 import net.minecraft.entity.effect.StatusEffectInstance;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
@@ -521,6 +522,23 @@ public final class DomainServer {
 	}
 
 	/**
+	 * 神域白名单庇护：玩家在白名单里、且正处在展开中的神域内时返回 true。
+	 *
+	 * <p>给无视 / 无闻的失明 / 失聪来源共用：驾驭物的被动 / 鬼域技能、
+	 * 野生 / 继承鬼实体的感官光环，以及别的玩家的无视 / 无闻鬼域技能，
+	 * 遇到受庇护的白名单玩家一律不生效。
+	 */
+	public static boolean isSanctuaryPlayer(PlayerEntity player) {
+		if (player == null || !DomainState.open()) {
+			return false;
+		}
+		if (!GodStore.playerAllowed(player.getUuid())) {
+			return false;
+		}
+		return inDomain(player.getWorld(), player.getPos());
+	}
+
+	/**
 	 * 神域当前是否正持续给该实体供应第 {@code toggleIndex} 项五无（0 失明 / 1 失聪 / 2 断念）。
 	 *
 	 * <p>给 {@code WushiSkillController} / {@code WuwenSkillController} 用：它们在玩家没驾驭
@@ -591,7 +609,16 @@ public final class DomainServer {
 			return;
 		}
 		for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
-			if (player == god || GodStore.playerAllowed(player.getUuid())) {
+			if (player == god) {
+				continue;
+			}
+			if (GodStore.playerAllowed(player.getUuid())) {
+				// 白名单玩家在域内不受无视/无闻任何来源的失明/失聪影响（驾驭物被动、鬼域技能、
+				// 野生/继承鬼实体光环都已在源头跳过）；这里顺手把此前残留的感官负面清干净，
+				// 虚无异类的固定 8 级听力体质保留，只把被顶高的等级压回 8 级。
+				if (inDomain(player.getWorld(), player.getPos())) {
+					sanitizeWhitelistedSensory(player);
+				}
 				continue;
 			}
 			if (!inDomain(player.getWorld(), player.getPos())) {
@@ -604,16 +631,39 @@ public final class DomainServer {
 	/**
 	 * 玩家刚被加入神域白名单时，立刻摘掉神域此前施加的三类负面效果。
 	 *
-	 * <p>白名单玩家自己的鬼被动（若有）仍由对应技能控制器每秒重新计算并挂回，
-	 * 这里只负责清掉神域残留，让加入白名单立刻生效。
+	 * <p>白名单玩家在域内受庇护，无视/无闻的驾驭物被动、野生/继承鬼实体光环和别的玩家
+	 * 鬼域技能都不会再挂回来；虚无异类自身的固定 8 级听力体质保留。
 	 */
 	public static void clearWhitelistedDebuffs(ServerPlayerEntity player) {
 		if (player == null || !GodStore.playerAllowed(player.getUuid())) {
 			return;
 		}
-		player.removeStatusEffect(ModEffects.WUSHI_BLINDNESS);
-		player.removeStatusEffect(ModEffects.WUWEN_DEAFNESS);
-		player.removeStatusEffect(ModEffects.WUNIAN_THOUGHT_SEVERED);
+		sanitizeWhitelistedSensory(player);
+		if (player.hasStatusEffect(ModEffects.WUNIAN_THOUGHT_SEVERED)) {
+			player.removeStatusEffect(ModEffects.WUNIAN_THOUGHT_SEVERED);
+		}
+	}
+
+	/**
+	 * 清理白名单玩家身上的失明 / 失聪残留。
+	 *
+	 * <p>非异类：两种感官负面整条清掉；虚无异类：视力本来就是黑白视觉（不保留失明效果），
+	 * 但听力固定 8 级是体质，只把 9~10 级压回 8 级，不能整条清空。
+	 */
+	private static void sanitizeWhitelistedSensory(ServerPlayerEntity player) {
+		if (player.hasStatusEffect(ModEffects.WUSHI_BLINDNESS)) {
+			player.removeStatusEffect(ModEffects.WUSHI_BLINDNESS);
+		}
+		StatusEffectInstance deafness = player.getStatusEffect(ModEffects.WUWEN_DEAFNESS);
+		if (deafness == null) {
+			return;
+		}
+		if (!he.ritual.AnomalyEffects.isAnomaly(player)) {
+			player.removeStatusEffect(ModEffects.WUWEN_DEAFNESS);
+		} else if (deafness.getAmplifier() > 7) {
+			player.removeStatusEffect(ModEffects.WUWEN_DEAFNESS);
+			he.skill.SenseState.applyHearing(player, 8, true);
+		}
 	}
 
 	private static void applyOne(Entity entity, ServerPlayerEntity god) {

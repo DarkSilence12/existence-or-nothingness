@@ -444,6 +444,10 @@ public final class WuwenSkillController {
 
 	/** 给单个玩家写断听等级：被动副作用、野生侵蚀和技能取更高的一条。 */
 	private static void applyDeafenTick(PlayerEntity target, int skillAmp) {
+		// 神域白名单庇护：身处神域内的白名单玩家不吃无闻鬼任何来源的失聪
+		if (he.god.domain.DomainServer.isSanctuaryPlayer(target)) {
+			return;
+		}
 		int passive = WunianSkillController.suppressSensoryLoss(
 				target, Math.min(ghostLevel(target), SenseState.MAX_LEVEL));
 		// 野生鬼侵蚀也算一个来源，和被动一起取最高
@@ -472,6 +476,11 @@ public final class WuwenSkillController {
 
 	/** 写被动听力；0 级表示副作用被完全压掉，直接清效果。 */
 	private static void applyPassiveHearing(PlayerEntity player, int level) {
+		// 神域白名单庇护：白名单玩家在域内不受自身无闻鬼驾驭物的失聪副作用影响
+		// （虚无异类的固定 8 级听力由 AnomalyEffects 独立维持，不经过这里）
+		if (he.god.domain.DomainServer.isSanctuaryPlayer(player)) {
+			return;
+		}
 		// 异类永久 8 级：听得见，但听不清；也不会被被动清零
 		if (he.ritual.AnomalyEffects.isAnomaly(player)) {
 			SenseState.applyHearing(player, 8, true);

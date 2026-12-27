@@ -490,6 +490,11 @@ public final class WushiSkillController {
 
 	/** 给单个生物写失明等级：被动副作用和技能取更高的一条。返回当前等级（1~10）。 */
 	private static int applyBlindTick(LivingEntity target, int skillAmp) {
+		// 神域白名单庇护：身处神域内的白名单玩家不吃无视鬼任何来源的失明
+		if (target instanceof PlayerEntity sanctuary
+				&& he.god.domain.DomainServer.isSanctuaryPlayer(sanctuary)) {
+			return 0;
+		}
 		int passive = 0;
 		if (target instanceof PlayerEntity player) {
 			passive = WunianSkillController.suppressSensoryLoss(
@@ -534,6 +539,10 @@ public final class WushiSkillController {
 
 	/** 写被动视力；0 级表示副作用被完全压掉，直接清效果。 */
 	private static void applyPassiveVision(PlayerEntity player, int level) {
+		// 神域白名单庇护：白名单玩家在域内不受自身无视鬼驾驭物的失明副作用影响
+		if (he.god.domain.DomainServer.isSanctuaryPlayer(player)) {
+			return;
+		}
 		// 异类的「视」已经是黑白视觉，不再是失明：清掉，别让被动又糊回去
 		if (he.ritual.AnomalyEffects.isAnomaly(player)) {
 			SenseState.clearVision(player);

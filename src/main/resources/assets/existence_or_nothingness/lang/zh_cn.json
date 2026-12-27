@@ -657,7 +657,7 @@
   "gui.existence_or_nothingness.god.panel.whitelist.sub.players": "玩家",
   "gui.existence_or_nothingness.god.panel.whitelist.sub.ghosts": "鬼类型",
   "gui.existence_or_nothingness.god.panel.whitelist.player_placeholder": "输入玩家名…",
-  "gui.existence_or_nothingness.god.panel.whitelist.ghost_placeholder": "输入实体 ID，如 smfs:wushi_ghost",
+  "gui.existence_or_nothingness.god.panel.whitelist.ghost_placeholder": "输入实体 ID，如 existence_or_nothingness:wushi_ghost（也认 wushi_ghost）",
   "gui.existence_or_nothingness.god.panel.whitelist.add": "添加",
   "gui.existence_or_nothingness.god.panel.whitelist.remove": "移除",
   "gui.existence_or_nothingness.god.panel.whitelist.empty_players": "白名单里还没有玩家。",

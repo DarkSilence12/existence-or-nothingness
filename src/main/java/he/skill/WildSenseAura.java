@@ -127,7 +127,9 @@ public final class WildSenseAura {
 		// /summon 一只无视 / 无闻站进鬼域，屏幕和音量永远没反应，
 		// 表现就是「鬼不给失明了 / 断听失效了」。而鬼域技能（失明 / 断听）
 		// 本来就照打创造玩家，两条来源现在口径一致。
-		boolean normal = !player.isSpectator();
+		// 神域白名单庇护：白名单玩家在神域内整条跳过野生/继承鬼实体的感官光环。
+		boolean normal = !player.isSpectator()
+				&& !he.god.domain.DomainServer.isSanctuaryPlayer(player);
 		SenseSources sources = normal ? findSources(world, player) : SenseSources.NONE;
 
 		boolean vision = normal

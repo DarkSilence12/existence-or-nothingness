@@ -657,7 +657,7 @@
   "gui.existence_or_nothingness.god.panel.whitelist.sub.players": "Players",
   "gui.existence_or_nothingness.god.panel.whitelist.sub.ghosts": "Ghosts",
   "gui.existence_or_nothingness.god.panel.whitelist.player_placeholder": "Enter player name…",
-  "gui.existence_or_nothingness.god.panel.whitelist.ghost_placeholder": "Enter entity ID, e.g. smfs:wushi_ghost",
+  "gui.existence_or_nothingness.god.panel.whitelist.ghost_placeholder": "Enter entity ID, e.g. existence_or_nothingness:wushi_ghost (wushi_ghost also works)",
   "gui.existence_or_nothingness.god.panel.whitelist.add": "Add",
   "gui.existence_or_nothingness.god.panel.whitelist.remove": "Remove",
   "gui.existence_or_nothingness.god.panel.whitelist.empty_players": "No players on the whitelist yet.",

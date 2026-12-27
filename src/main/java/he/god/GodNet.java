@@ -358,9 +358,10 @@ public final class GodNet {
 					"msg.existence_or_nothingness.god.whitelist.ghost_empty"), true);
 			return;
 		}
-		Identifier id = Identifier.tryParse(input);
-		// 必须是注册表里真实存在的实体 ID（如 smfs:wushi_ghost）；非法命名空间 / 未注册都明确报错
-		if (id == null || !net.minecraft.registry.Registries.ENTITY_TYPE.containsId(id)) {
+		Identifier id = resolveGhostWhitelistId(input);
+		// 必须是注册表里真实存在的实体 ID（如 existence_or_nothingness:wushi_ghost）；
+		// 同时兼容裸鬼类型（wushi_ghost）与旧文档里的 smfs:wushi_ghost 写法
+		if (id == null) {
 			player.sendMessage(Text.translatable(
 					"msg.existence_or_nothingness.god.whitelist.invalid_ghost", input), true);
 			return;
@@ -374,6 +375,36 @@ public final class GodNet {
 		sendWhitelist(player);
 	}
 
+	/**
+	 * 把鬼白名单输入解析成真实注册的实体 ID。
+	 *
+	 * <p>依次尝试：完整实体 ID → 裸鬼类型（wushi_ghost，补本模组命名空间）
+	 * → 旧文档常用的 smfs: 前缀别名（smfs:wushi_ghost 映射到本模组实际注册的
+	 * existence_or_nothingness:wushi_ghost）。都找不到返回 null。
+	 */
+	private static Identifier resolveGhostWhitelistId(String input) {
+		Identifier id = Identifier.tryParse(input);
+		if (id == null) {
+			return null;
+		}
+		if (net.minecraft.registry.Registries.ENTITY_TYPE.containsId(id)) {
+			return id;
+		}
+		if (input.indexOf(':') < 0) {
+			Identifier bare = new Identifier(ExistenceOrNothingness.MOD_ID, input);
+			if (net.minecraft.registry.Registries.ENTITY_TYPE.containsId(bare)) {
+				return bare;
+			}
+		}
+		if ("smfs".equals(id.getNamespace())) {
+			Identifier alias = new Identifier(ExistenceOrNothingness.MOD_ID, id.getPath());
+			if (net.minecraft.registry.Registries.ENTITY_TYPE.containsId(alias)) {
+				return alias;
+			}
+		}
+		return null;
+	}
+
 	private static void whitelistGhostRemove(ServerPlayerEntity player, String raw) {
 		String key = raw == null ? "" : raw.trim();
 		if (key.isEmpty()) {
@@ -383,6 +414,13 @@ public final class GodNet {
 		}
 		// 移除不做注册表校验：即使该实体当前未注册（模组卸载 / 改名），也要能把旧条目删掉
 		boolean removed = GodStore.removeGhostWhitelist(key);
+		if (!removed) {
+			// 输入的是裸鬼类型 / smfs: 别名时，再按解析后的规范实体 ID 删一次
+			Identifier id = resolveGhostWhitelistId(key);
+			if (id != null) {
+				removed = GodStore.removeGhostWhitelist(id.toString());
+			}
+		}
 		player.sendMessage(Text.translatable(removed
 				? "msg.existence_or_nothingness.god.whitelist.ghost_removed"
 				: "msg.existence_or_nothingness.god.whitelist.ghost_absent",
