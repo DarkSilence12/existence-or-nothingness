@@ -69,6 +69,8 @@ public final class GodClientState {
 	public static final List<WhitelistPlayer> WHITELIST_PLAYERS = new ArrayList<>();
 	/** 白名单鬼类型：完整实体 ID 字符串（如 smfs:wushi_ghost）。 */
 	public static final List<String> WHITELIST_GHOSTS = new ArrayList<>();
+	/** 当前在线玩家（不含本机神）：白名单页「选在线玩家」按钮循环填入用。 */
+	public static final List<WhitelistPlayer> ONLINE_PLAYERS = new ArrayList<>();
 
 	private GodClientState() {
 	}
@@ -165,11 +167,20 @@ public final class GodClientState {
 			for (int i = 0; i < ghostCount; i++) {
 				ghosts.add(buf.readString(256));
 			}
+			int onlineCount = buf.isReadable() ? buf.readInt() : 0;
+			List<WhitelistPlayer> online = new ArrayList<>();
+			for (int i = 0; i < onlineCount; i++) {
+				java.util.UUID uuid = java.util.UUID.fromString(buf.readString(36));
+				String name = buf.readString(16);
+				online.add(new WhitelistPlayer(uuid, name));
+			}
 			client.execute(() -> {
 				WHITELIST_PLAYERS.clear();
 				WHITELIST_PLAYERS.addAll(players);
 				WHITELIST_GHOSTS.clear();
 				WHITELIST_GHOSTS.addAll(ghosts);
+				ONLINE_PLAYERS.clear();
+				ONLINE_PLAYERS.addAll(online);
 				// 面板靠 rev 重建：增删 / 打开拉取后整份刷新
 				GodClientState.rev++;
 				GodClientState.whitelistRev++;
@@ -222,6 +233,7 @@ public final class GodClientState {
 		SWEPT.clear();
 		WHITELIST_PLAYERS.clear();
 		WHITELIST_GHOSTS.clear();
+		ONLINE_PLAYERS.clear();
 		whitelistRev = 0;
 		rev++;
 	}

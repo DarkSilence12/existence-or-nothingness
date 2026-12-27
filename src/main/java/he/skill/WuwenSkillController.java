@@ -326,8 +326,10 @@ public final class WuwenSkillController {
 
 		if (level <= 0) {
 			DEAFEN_LEVEL.remove(player.getUuid());
-			// 野生无闻鬼的侵蚀还在的话，别把它每秒清掉
-			if (WildSenseAura.hearingLevel(player) <= 0) {
+			// 野生无闻鬼的侵蚀还在的话，别把它每秒清掉；
+			// 神域正在供应满级失聪时也别清，否则神域效果会每秒被摘掉一次再补一次。
+			if (WildSenseAura.hearingLevel(player) <= 0
+					&& !he.god.domain.DomainServer.suppliesDebuff(player, 1)) {
 				SenseState.clearHearing(player);
 			}
 			endPerception(player);
@@ -343,7 +345,9 @@ public final class WuwenSkillController {
 				resetDeafen(player);
 			}
 			endPerception(player);
-			applyPassiveHearing(player, passive);
+			if (!he.god.domain.DomainServer.suppliesDebuff(player, 1)) {
+				applyPassiveHearing(player, passive);
+			}
 		} else {
 			// ---- 技能一 · 七级：断听（V 手动切换，不再随开域自动展开）----
 			if (level >= LV_DEAFEN && isDeafenOn(player)) {
@@ -358,7 +362,9 @@ public final class WuwenSkillController {
 					// 等级掉到七级以下：技能自动关闭
 					resetDeafen(player);
 				}
-				applyPassiveHearing(player, passive);
+				if (!he.god.domain.DomainServer.suppliesDebuff(player, 1)) {
+					applyPassiveHearing(player, passive);
+				}
 			}
 
 			// ---- 被动 · 四级：鬼域透视 ----

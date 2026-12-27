@@ -11,6 +11,7 @@ import he.registry.ModEffects;
 import net.minecraft.block.BeaconBlock;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.effect.StatusEffect;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -30,7 +31,8 @@ import java.util.List;
  * <ol>
  *   <li>算出神域现在长在哪（随身域 + 钉在信标上的域）；</li>
  *   <li>每 5 tick 把几何发给客户端（信标域由客户端自己画）；</li>
- *   <li>每 10 tick 给域内生物挂五无，把域内厉鬼压成棺材钉级（{@link DomainSuppression}）；</li>
+ *   <li>每 10 tick 检查并给域内生物补五无（效果 10 秒、剩余 ≤5 秒时原地补满、缺失立即补），
+ *       把域内厉鬼压成棺材钉级（{@link DomainSuppression}）；</li>
  *   <li>每 20 tick 收掉域内玩家的鬼域；</li>
  *   <li>随身域通过 {@link he.compat.GuiyuDomainCompat} 注册成<b>真正的玩家鬼域</b>
  *       （本体黑域第 8 层，半径跟面板），画面与域冲突都交给鬼域附属。</li>
@@ -47,8 +49,12 @@ import java.util.List;
  */
 public final class DomainServer {
 
-	/** 五无的刷新间隔（tick）。 */
+	/** 五无缺失检查 / 全量扫描的间隔（tick）。 */
 	private static final int PASSIVE_INTERVAL = 10;
+	/** 五无单次施加的持续时间：10 秒（200 tick）。 */
+	private static final int PASSIVE_DURATION = 200;
+	/** 剩余时长 ≤ 该值（5 秒 / 100 tick）时补满回 10 秒，因此正常节奏是每 5 秒补一次。 */
+	private static final int PASSIVE_REFRESH_BELOW = 100;
 	/** 收域 / 压制对账的间隔（tick）。 */
 	private static final int AUTHORITY_INTERVAL = 20;
 	/** 同步间隔（tick）：10 次/秒。 */
@@ -134,6 +140,9 @@ public final class DomainServer {
 		if (ticks % SYNC_INTERVAL == 0) {
 			DomainNet.broadcast(server);
 		}
+		// 在线玩家每 tick 优先检查：效果被清掉（牛奶 / 死亡 / 外模组）或刚进域时 1 tick 内补上；
+		// 不会因此提高施加频率 —— ensureDomainEffect 只在缺失或剩余 ≤5 秒时才真正 add。
+		ensurePlayers(server, god);
 		if (god != null && ticks % PASSIVE_INTERVAL == 0) {
 			applyPassives(server, god);
 		}
@@ -310,7 +319,8 @@ public final class DomainServer {
 		if (black.getAmplifier() >= GuiyuDomainCompat.LEVEL_GOD - 1 && black.getDuration() > 200) {
 			return;
 		}
-		god.removeStatusEffect(com.xie.smfs.registry.ModEffects.BLACK_GHOST_DOMAIN);
+		// 只补不剥：addStatusEffect 会在原实例上直接升级等级 / 延长时长；先 remove 再 add 会让
+		// guiyu 把这座域当成收域重开（开域动画归零、域短暂消失）。
 		god.addStatusEffect(new StatusEffectInstance(
 				com.xie.smfs.registry.ModEffects.BLACK_GHOST_DOMAIN,
 				Integer.MAX_VALUE, GuiyuDomainCompat.LEVEL_GOD - 1,
@@ -510,6 +520,32 @@ public final class DomainServer {
 		return false;
 	}
 
+	/**
+	 * 神域当前是否正持续给该实体供应第 {@code toggleIndex} 项五无（0 失明 / 1 失聪 / 2 断念）。
+	 *
+	 * <p>给 {@code WushiSkillController} / {@code WuwenSkillController} 用：它们在玩家没驾驭
+	 * 对应鬼时每秒会清掉该效果，若不跳过，神域的满级失明/失聪会被每秒清一次再补一次。
+	 * 白名单玩家、神自己、杨戬豁免、回放体、未开域 / 神不在线时都返回 false。
+	 */
+	public static boolean suppliesDebuff(LivingEntity living, int toggleIndex) {
+		if (living == null || !living.isAlive() || !DomainState.open()
+				|| !GodStore.toggleOn(toggleIndex) || GodRoute.isEnding()) {
+			return false;
+		}
+		MinecraftServer server = living.getWorld() == null ? null : living.getWorld().getServer();
+		ServerPlayerEntity god = GodRoute.godPlayer(server);
+		if (god == null || god == living) {
+			return false;
+		}
+		if (he.compat.YangJianGuard.isProtected(living) || he.entity.EchoEntity.isMemoryReplay(living)) {
+			return false;
+		}
+		if (living instanceof ServerPlayerEntity player && GodStore.playerAllowed(player.getUuid())) {
+			return false;
+		}
+		return inDomain(living.getWorld(), living.getPos());
+	}
+
 	// ------------------------------------------------------------------
 	// 五无
 	// ------------------------------------------------------------------
@@ -549,6 +585,37 @@ public final class DomainServer {
 		}
 	}
 
+	/** 在线玩家每 tick 兜底检查：进域 / 效果被清掉时下一 tick 立刻补上，不等 10 tick 全量扫描。 */
+	private static void ensurePlayers(MinecraftServer server, ServerPlayerEntity god) {
+		if (server == null || god == null) {
+			return;
+		}
+		for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
+			if (player == god || GodStore.playerAllowed(player.getUuid())) {
+				continue;
+			}
+			if (!inDomain(player.getWorld(), player.getPos())) {
+				continue;
+			}
+			applyOne(player, god);
+		}
+	}
+
+	/**
+	 * 玩家刚被加入神域白名单时，立刻摘掉神域此前施加的三类负面效果。
+	 *
+	 * <p>白名单玩家自己的鬼被动（若有）仍由对应技能控制器每秒重新计算并挂回，
+	 * 这里只负责清掉神域残留，让加入白名单立刻生效。
+	 */
+	public static void clearWhitelistedDebuffs(ServerPlayerEntity player) {
+		if (player == null || !GodStore.playerAllowed(player.getUuid())) {
+			return;
+		}
+		player.removeStatusEffect(ModEffects.WUSHI_BLINDNESS);
+		player.removeStatusEffect(ModEffects.WUWEN_DEAFNESS);
+		player.removeStatusEffect(ModEffects.WUNIAN_THOUGHT_SEVERED);
+	}
+
 	private static void applyOne(Entity entity, ServerPlayerEntity god) {
 		if (entity == god) {
 			return;
@@ -566,6 +633,11 @@ public final class DomainServer {
 		if (!(entity instanceof LivingEntity living) || !living.isAlive()) {
 			return;
 		}
+		// 神域白名单玩家：失明 / 失聪 / 断念全部跳过（以前只跳过了额外的断念块，
+		// 导致白名单玩家仍被五无负面效果罩住）。
+		if (entity instanceof ServerPlayerEntity player && GodStore.playerAllowed(player.getUuid())) {
+			return;
+		}
 		// 神自己驾驭的鬼：与上面的棺材钉压制复用同一归属判定，五无三效果一并豁免
 		// （1.19.73 前神自己的鬼进域仍会被挂十级失明/失聪/断念）。
 		// 只对鬼实体做 tameable API 查询，避免给玩家/动物多一次归属判定；
@@ -573,24 +645,39 @@ public final class DomainServer {
 		boolean godsGhost = (entity instanceof GhostEntity || entity instanceof GhostMasterEntity)
 				&& DomainSuppression.isGodsGhost(god, entity);
 		if (!godsGhost && GodStore.toggleOn(0)) {
-			living.addStatusEffect(new StatusEffectInstance(ModEffects.WUSHI_BLINDNESS, 60, 9,
-					false, false, false));
+			ensureDomainEffect(living, ModEffects.WUSHI_BLINDNESS, 9);
 		}
 		if (!godsGhost && GodStore.toggleOn(1)) {
-			living.addStatusEffect(new StatusEffectInstance(ModEffects.WUWEN_DEAFNESS, 60, 9,
-					false, false, false));
+			ensureDomainEffect(living, ModEffects.WUWEN_DEAFNESS, 9);
 		}
 		if (!godsGhost && GodStore.toggleOn(2)) {
-			living.addStatusEffect(new StatusEffectInstance(ModEffects.WUNIAN_THOUGHT_SEVERED, 60, 0,
-					false, false, false));
+			ensureDomainEffect(living, ModEffects.WUNIAN_THOUGHT_SEVERED, 0);
 		}
 		// 非白名单玩家：在神域里开不了鬼域、用不了鬼技能（我们自己的封印效果）
-		if (living instanceof ServerPlayerEntity player) {
-			if (!GodStore.playerAllowed(player.getUuid())) {
-				player.addStatusEffect(new StatusEffectInstance(ModEffects.WUNIAN_THOUGHT_SEVERED, 40, 0,
-						false, false, false));
+		if (living instanceof ServerPlayerEntity) {
+			ensureDomainEffect(living, ModEffects.WUNIAN_THOUGHT_SEVERED, 0);
+		}
+	}
+
+	/**
+	 * 只补不剥地维持五无效果：每次给 10 秒（200 tick），剩余 ≤5 秒（100 tick）时补满，
+	 * 已不存在时立即补；<b>绝不先 remove 再 add</b>（那会产生空档期，客户端也会看到效果闪断）。
+	 *
+	 * <p>原版 {@code addStatusEffect} 对同类型效果会原地升级 / 延长：同级且更长时长直接
+	 * 延长，更高等级直接替换；这里仅在已有更高等级（别的来源）时不降级。
+	 */
+	private static void ensureDomainEffect(LivingEntity living, StatusEffect effect, int amplifier) {
+		StatusEffectInstance current = living.getStatusEffect(effect);
+		if (current != null) {
+			if (current.getAmplifier() > amplifier) {
+				return;
+			}
+			if (current.getAmplifier() == amplifier && current.getDuration() > PASSIVE_REFRESH_BELOW) {
+				return;
 			}
 		}
+		living.addStatusEffect(new StatusEffectInstance(
+				effect, PASSIVE_DURATION, amplifier, false, false, false));
 	}
 
 	private static ServerWorld worldOf(MinecraftServer server, String dim) {

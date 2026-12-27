@@ -336,8 +336,10 @@ public final class WushiSkillController {
 
 		if (level <= 0) {
 			BLIND_LEVEL.remove(player.getUuid());
-			// 野生无视鬼的侵蚀还在的话，别把它每秒清掉
-			if (WildSenseAura.visionLevel(player) <= 0) {
+			// 野生无视鬼的侵蚀还在的话，别把它每秒清掉；
+			// 神域正在供应满级失明时也别清，否则神域效果会每秒被摘掉一次再补一次。
+			if (WildSenseAura.visionLevel(player) <= 0
+					&& !he.god.domain.DomainServer.suppliesDebuff(player, 0)) {
 				SenseState.clearVision(player);
 			}
 			endPerception(player);
@@ -355,7 +357,9 @@ public final class WushiSkillController {
 				resetBlind(player);
 			}
 			endPerception(player);
-			applyPassiveVision(player, passive);
+			if (!he.god.domain.DomainServer.suppliesDebuff(player, 0)) {
+				applyPassiveVision(player, passive);
+			}
 		} else {
 			// 感受期间每秒补发一次视野，玩家移动 / 新生物进入也能被扫到
 			tickPerception(player);
@@ -374,7 +378,9 @@ public final class WushiSkillController {
 					// 等级掉到七级以下：技能自动关闭
 					resetBlind(player);
 				}
-				applyPassiveVision(player, passive);
+				if (!he.god.domain.DomainServer.suppliesDebuff(player, 0)) {
+					applyPassiveVision(player, passive);
+				}
 			}
 
 			// ---- 被动 · 四级：鬼域透视（没有按键，张开鬼域就生效）----

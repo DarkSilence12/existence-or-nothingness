@@ -1104,6 +1104,7 @@ public final class AddonCommand {
 		}
 		// addPlayerWhitelist 幂等（返回值仅表示是否真的新增）；反馈统一走 result 键。
 		he.god.GodStore.addPlayerWhitelist(target.getUuid());
+		he.god.domain.DomainServer.clearWhitelistedDebuffs(target);
 		whitelistResult(ctx, target.getName().getString());
 		return 1;
 	}

@@ -240,7 +240,8 @@ public final class GodNet {
 
 	/**
 	 * 把白名单整份推给客户端：玩家发 UUID + 名字（离线无缓存时名字为空，
-	 * 客户端显示 UUID 前 8 位），鬼类型发完整实体 ID 字符串。
+	 * 客户端显示 UUID 前 8 位），鬼类型发完整实体 ID 字符串，
+	 * 末尾附带当前在线玩家（UI「选在线玩家」一键填入用）。
 	 */
 	public static void sendWhitelist(ServerPlayerEntity player) {
 		if (player == null) {
@@ -260,6 +261,20 @@ public final class GodNet {
 		buf.writeInt(ghosts.size());
 		for (String ghost : ghosts) {
 			buf.writeString(ghost, 256);
+		}
+		List<ServerPlayerEntity> online = new ArrayList<>();
+		if (server != null) {
+			for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
+				if (p != null && p != player) {
+					online.add(p);
+				}
+			}
+		}
+		online.sort(Comparator.comparing(p -> p.getName().getString()));
+		buf.writeInt(online.size());
+		for (ServerPlayerEntity p : online) {
+			buf.writeString(p.getUuid().toString(), 36);
+			buf.writeString(p.getName().getString(), 16);
 		}
 		ServerPlayNetworking.send(player, S2C_WHITELIST, buf);
 	}
@@ -303,6 +318,10 @@ public final class GodNet {
 			return;
 		}
 		boolean added = GodStore.addPlayerWhitelist(profile.getId());
+		// 已在域内挂着神域五无的玩家：加入白名单立刻摘掉残留效果，不必等 10 秒自然过期
+		ServerPlayerEntity target = player.getServer() == null ? null
+				: player.getServer().getPlayerManager().getPlayer(profile.getId());
+		he.god.domain.DomainServer.clearWhitelistedDebuffs(target);
 		player.sendMessage(Text.translatable(added
 				? "msg.existence_or_nothingness.god.whitelist.player_added"
 				: "msg.existence_or_nothingness.god.whitelist.player_exists",

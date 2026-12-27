@@ -98,6 +98,8 @@ public class GodPanelScreen extends Screen {
 	private TextFieldWidget wlField;
 	/** 白名单页：列表滚动偏移（行）。 */
 	private int wlScroll;
+	/** 白名单页：在线玩家循环选人游标（-1 = 还没选过）。 */
+	private int wlOnlineCycle = -1;
 
 	/** 左侧标签栏高度 / 行距：6 个标签时收紧，保证最小面板高度也不压页脚。 */
 	private static final int TAB_H = 20;
@@ -430,6 +432,7 @@ public class GodPanelScreen extends Screen {
 		}
 		wlTab = next;
 		wlScroll = 0;
+		wlOnlineCycle = -1;
 		if (wlField != null) {
 			String saved = wlTab == 0 ? wlPlayerInput : wlGhostInput;
 			wlField.setText(saved);
@@ -465,6 +468,37 @@ public class GodPanelScreen extends Screen {
 		return new Box(contentX + contentW - 34, rowY + 2, 34, 14);
 	}
 
+	/** 白名单玩家子页右上角的「选在线玩家」按钮热区。 */
+	private Box wlOnlineBox() {
+		return new Box(contentX + contentW - 68, contentY + WL_SUB_Y, 68, WL_SUB_H);
+	}
+
+	/** 循环把下一个尚未在白名单里的在线玩家名填进输入框，再点「添加」即可。 */
+	private void pickNextOnlinePlayer() {
+		if (wlField == null || GodClientState.ONLINE_PLAYERS.isEmpty()) {
+			return;
+		}
+		int size = GodClientState.ONLINE_PLAYERS.size();
+		for (int tried = 0; tried < size; tried++) {
+			wlOnlineCycle = (wlOnlineCycle + 1) % size;
+			GodClientState.WhitelistPlayer candidate = GodClientState.ONLINE_PLAYERS.get(wlOnlineCycle);
+			boolean already = false;
+			for (GodClientState.WhitelistPlayer existing : GodClientState.WHITELIST_PLAYERS) {
+				if (existing.uuid() != null && existing.uuid().equals(candidate.uuid())) {
+					already = true;
+					break;
+				}
+			}
+			if (already || candidate.name() == null || candidate.name().isEmpty()) {
+				continue;
+			}
+			wlField.setText(candidate.name());
+			wlField.setCursorToEnd();
+			wlPlayerInput = candidate.name();
+			return;
+		}
+	}
+
 	private void renderWhitelist(DrawContext context, int mouseX, int mouseY) {
 		GodUi.text(context,
 				Text.translatable("gui.existence_or_nothingness.god.panel.whitelist.header").getString(),
@@ -476,6 +510,11 @@ public class GodPanelScreen extends Screen {
 		for (int i = 0; i < subs.length; i++) {
 			drawMiniButton(context, wlSubBox(i),
 					Text.translatable(subs[i]).getString(), wlTab == i, mouseX, mouseY);
+		}
+		if (wlTab == 0) {
+			drawMiniButton(context, wlOnlineBox(),
+					Text.translatable("gui.existence_or_nothingness.god.panel.whitelist.pick_online").getString(),
+					false, mouseX, mouseY);
 		}
 
 		int total = wlTotal();
@@ -567,6 +606,10 @@ public class GodPanelScreen extends Screen {
 				switchWlSubTab(i);
 				return true;
 			}
+		}
+		if (wlTab == 0 && wlOnlineBox().inside(mouseX, mouseY)) {
+			pickNextOnlinePlayer();
+			return true;
 		}
 		int rows = wlRowCount();
 		int listTop = wlListTop();

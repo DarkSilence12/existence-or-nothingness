@@ -127,12 +127,19 @@ public final class DomainSuppression {
 	 * 与棺材钉压制的豁免口径保持一致（同包，不改动任何 public/protected 签名）。
 	 */
 	static boolean isGodsGhost(ServerPlayerEntity god, Entity entity) {
-		TameableItemAPI api = ExistenceOrNothingness.tameable();
-		if (api == null) {
-			return false;
-		}
 		try {
-			String type = Registries.ENTITY_TYPE.getId(entity.getType()).getPath();
+			net.minecraft.util.Identifier entityId = Registries.ENTITY_TYPE.getId(entity.getType());
+			String type = entityId.getPath();
+			// 白名单鬼类型（面板存完整实体 ID，命令 / 旧存档可能存裸 path，两种都认）。
+			// 注释 / 面板文案一直承诺“白名单内鬼类型跳过压制与五无”，此前这里漏查，导致鬼白名单从未生效。
+			if (GodStore.ghostWhitelist().contains(type)
+					|| GodStore.ghostWhitelist().contains(entityId.toString())) {
+				return true;
+			}
+			TameableItemAPI api = ExistenceOrNothingness.tameable();
+			if (api == null) {
+				return false;
+			}
 			return api.hasTamedGhost(god, type);
 		} catch (Throwable t) {
 			return false;
